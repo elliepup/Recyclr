@@ -31,6 +31,17 @@ internal static class DebugSnapshot
             await Task.Delay(700);
             Save(window, Path.Combine(dir, "1b-exported.png"));
 
+            // Person filter: the picker (its own window, so rendered on its own), then a person picked.
+            vm.OpenPersonPickerCommand.Execute(null);
+            await Task.Delay(400);
+            var popup = (System.Windows.Controls.Primitives.Popup)window.FindName("PersonPopup");
+            SaveElement((FrameworkElement)popup.Child, Path.Combine(dir, "1c-person-picker.png"));
+            vm.PickPersonCommand.Execute(vm.PersonResults[2]);
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "1d-person-filtered.png"));
+            vm.ClearFiltersCommand.Execute(null);
+            await Task.Delay(300);
+
             vm.ReviewEventCommand.Execute(null);
             await Task.Delay(700);
             Save(window, Path.Combine(dir, "2-selected.png"));
@@ -62,6 +73,24 @@ internal static class DebugSnapshot
 
             window.Close();
         };
+    }
+
+    private static void SaveElement(FrameworkElement element, string path)
+    {
+        element.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        var dpi = VisualTreeHelper.GetDpi(element);
+        var bmp = new RenderTargetBitmap(
+            (int)(element.ActualWidth * dpi.DpiScaleX) + 40, (int)(element.ActualHeight * dpi.DpiScaleY) + 40,
+            dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+            dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, element.ActualWidth + 40, element.ActualHeight + 40));
+        bmp.Render(dv);
+        bmp.Render(element);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using var fs = File.Create(path);
+        enc.Save(fs);
     }
 
     private static void Save(Window window, string path)

@@ -11,6 +11,13 @@ namespace Recyclr.ViewModels;
 
 public enum Phase { Starting, SignedOut, NoSite, Loading, Error, Ready }
 
+/// <summary>A row in the person filter. <see cref="Person"/> is null for "Anyone".</summary>
+public sealed record PersonOption(Person? Person, string Label, int Count, bool IsCurrent)
+{
+    public bool IsAnyone => Person is null;
+    public string CountText => Count.ToString("N0");
+}
+
 public sealed class MainViewModel : ObservableObject
 {
     private const int BatchSize = 100;
@@ -51,6 +58,9 @@ public sealed class MainViewModel : ObservableObject
         KeepBothCommand = new RelayCommand(() => _ = RestoreAsync(_pendingConflicts, keepBoth: true), () => HasPendingConflicts && !IsRestoring);
         SkipConflictsCommand = new RelayCommand(SkipConflicts, () => HasPendingConflicts);
         CancelRestoreCommand = new RelayCommand(CancelRestore, () => IsRestoring && !_cancelRequested);
+        OpenPersonPickerCommand = new RelayCommand(OpenPersonPicker, () => Phase == Phase.Ready);
+        PickPersonCommand = new RelayCommand<PersonOption>(PickPerson);
+        SubmitPersonQueryCommand = new RelayCommand(() => { if (PersonResults.FirstOrDefault() is { } p) PickPerson(p); });
         ExportCommand = new RelayCommand(() => _ = ExportAsync(), () => Phase == Phase.Ready && FilteredCount > 0 && !IsRestoring);
         RefreshCommand = new RelayCommand(() => _ = LoadAsync(), () => CurrentSite is not null && !IsRestoring && Phase != Phase.Loading);
         StatusActionCommand = new RelayCommand(StatusAction);
@@ -79,6 +89,9 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand SkipConflictsCommand { get; }
     public RelayCommand CancelRestoreCommand { get; }
     public RelayCommand ExportCommand { get; }
+    public RelayCommand OpenPersonPickerCommand { get; }
+    public RelayCommand<PersonOption> PickPersonCommand { get; }
+    public RelayCommand SubmitPersonQueryCommand { get; }
     public RelayCommand RefreshCommand { get; }
     public RelayCommand StatusActionCommand { get; }
     public RelayCommand SignOutCommand { get; }
@@ -434,6 +447,9 @@ public sealed class MainViewModel : ObservableObject
         _items = new ObservableCollection<RecycleItem>(items);
         foreach (var i in _items) i.PropertyChanged += OnItemPropertyChanged;
         OnPropertyChanged(nameof(Items));
+        // Keep the person filter across a refresh, but not onto a bin where they deleted nothing.
+        // (Loading empties the list first; only judge once items are back.)
+        if (_personFilter is not null && _items.Count > 0 && !_items.Any(i => i.DeletedBy == _personFilter)) SetPersonFilter(null);
         View = CreateView(_items);
 
         _event = DeletionEventDetector.Detect(_items, Format.Now);
@@ -497,6 +513,7 @@ public sealed class MainViewModel : ObservableObject
         _searchText = "";
         OnPropertyChanged(nameof(SearchText));
         SetStage(0);
+        SetPersonFilter(null);
         EventOnly = true;
         _eventDismissed = true;
         RaiseEventChanged();
@@ -535,12 +552,70 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SearchText));
         SetStage(0);
         EventOnly = false;
+        SetPersonFilter(null);
+        ApplyFilter();
+    }
+
+    // ---------------------------------------------------------------- person filter
+
+    // Person instances are shared per user (People.Get), so reference equality is identity.
+    private Person? _personFilter;
+    public bool HasPersonFilter => _personFilter is not null;
+    public string PersonFilterText => _personFilter?.Name ?? "Anyone";
+
+    private void SetPersonFilter(Person? person)
+    {
+        _personFilter = person;
+        OnPropertyChanged(nameof(HasPersonFilter));
+        OnPropertyChanged(nameof(PersonFilterText));
+    }
+
+    private bool _isPersonPickerOpen;
+    public bool IsPersonPickerOpen { get => _isPersonPickerOpen; set => Set(ref _isPersonPickerOpen, value); }
+
+    private string _personQuery = "";
+    public string PersonQuery
+    {
+        get => _personQuery;
+        set { if (Set(ref _personQuery, value)) RebuildPersonResults(); }
+    }
+
+    public ObservableCollection<PersonOption> PersonResults { get; } = [];
+
+    private void OpenPersonPicker()
+    {
+        _personQuery = "";
+        OnPropertyChanged(nameof(PersonQuery));
+        RebuildPersonResults();
+        IsPersonPickerOpen = true;
+    }
+
+    /// <summary>Everyone who deleted something in the loaded bin, most deletions first.</summary>
+    private void RebuildPersonResults()
+    {
+        var q = _personQuery.Trim();
+        PersonResults.Clear();
+        if (q.Length == 0) PersonResults.Add(new PersonOption(null, "Anyone", Items.Count, _personFilter is null));
+        foreach (var g in Items.GroupBy(i => i.DeletedBy)
+                               .Where(g => q.Length == 0
+                                   || g.Key.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                                   || g.First().DeletedByEmail.Contains(q, StringComparison.OrdinalIgnoreCase))
+                               .OrderByDescending(g => g.Count())
+                               .ThenBy(g => g.Key.Name, StringComparer.CurrentCultureIgnoreCase))
+            PersonResults.Add(new PersonOption(g.Key, g.Key.Name, g.Count(), g.Key == _personFilter));
+    }
+
+    private void PickPerson(PersonOption? option)
+    {
+        IsPersonPickerOpen = false;
+        SetPersonFilter(option?.Person);
         ApplyFilter();
     }
 
     private bool Matches(RecycleItem item)
     {
         if (_eventOnly && !item.IsFromEvent) return false;
+        if (_personFilter is not null && item.DeletedBy != _personFilter) return false;
         if (_stage != 0 && item.Stage != _stage) return false;
         if (string.IsNullOrWhiteSpace(_searchText)) return true;
         var q = _searchText.Trim();

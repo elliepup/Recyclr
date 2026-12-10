@@ -72,6 +72,12 @@ public partial class MainWindow : Window
             System.Windows.Threading.DispatcherPriority.Input);
     }
 
+    private void PersonPicker_Opened(object sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() => { PersonSearchBox.Focus(); Keyboard.Focus(PersonSearchBox); },
+            System.Windows.Threading.DispatcherPriority.Input);
+    }
+
     private void Minimize_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
     private void Close_Click(object sender, RoutedEventArgs e) => SystemCommands.CloseWindow(this);
 

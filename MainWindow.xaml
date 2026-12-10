@@ -452,15 +452,99 @@
                         </StackPanel>
                     </Border>
 
-                    <Button Grid.Column="2" Style="{StaticResource Btn}" Margin="8,0,0,0" FontWeight="Normal"
-                            Foreground="{StaticResource Brush.TextSecondary}">
+                    <Button x:Name="PersonButton" Grid.Column="2" Margin="8,0,0,0" MaxWidth="240"
+                            Command="{Binding OpenPersonPickerCommand}" ToolTip="Show items deleted by one person">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource Btn}">
+                                <Setter Property="FontWeight" Value="Normal"/>
+                                <Setter Property="Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasPersonFilter}" Value="True">
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.AccentText}"/>
+                                        <Setter Property="Background" Value="{StaticResource Brush.AccentSoft}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Icon}" Text="&#xE77B;" FontSize="12" Margin="0,0,8,0"/>
-                            <TextBlock Text="Anyone"/>
+                            <TextBlock Text="{Binding PersonFilterText}" TextTrimming="CharacterEllipsis" MaxWidth="170"/>
                             <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="10,1,0,0"
                                        Foreground="{StaticResource Brush.TextTertiary}"/>
                         </StackPanel>
                     </Button>
+
+                    <!-- Person filter: everyone who deleted something here, most deletions first -->
+                    <Popup x:Name="PersonPopup" PlacementTarget="{Binding ElementName=PersonButton}" Placement="Bottom"
+                           VerticalOffset="4" HorizontalOffset="-8" StaysOpen="False" AllowsTransparency="True"
+                           PopupAnimation="Fade" Opened="PersonPicker_Opened"
+                           IsOpen="{Binding IsPersonPickerOpen, Mode=TwoWay}">
+                        <Border Width="300" Margin="8,0,20,24" Padding="8" CornerRadius="12" BorderThickness="1"
+                                Background="{StaticResource Brush.Surface}" BorderBrush="{StaticResource Brush.Border}">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.14" Color="#000000"/>
+                            </Border.Effect>
+                            <StackPanel>
+                                <TextBox x:Name="PersonSearchBox" Style="{StaticResource Input.Search}"
+                                         Tag="Search people"
+                                         Text="{Binding PersonQuery, UpdateSourceTrigger=PropertyChanged}">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Return" Command="{Binding SubmitPersonQueryCommand}"/>
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <ScrollViewer MaxHeight="320" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                    <ItemsControl ItemsSource="{Binding PersonResults}" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Height="38" Padding="8,0" HorizontalContentAlignment="Stretch"
+                                                        Command="{Binding DataContext.PickPersonCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource Btn.Ghost}">
+                                                            <Setter Property="FontWeight" Value="Normal"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                                    <Setter Property="Background" Value="{StaticResource Brush.AccentSoft}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <!-- Avatar, or a people icon for "Anyone" -->
+                                                        <Border Width="24" Height="24" CornerRadius="12"
+                                                                Background="{Binding Person.AvatarBackground, FallbackValue={StaticResource Brush.SurfaceSunken}, TargetNullValue={StaticResource Brush.SurfaceSunken}}">
+                                                            <Grid>
+                                                                <TextBlock Text="{Binding Person.Initials}" FontSize="10" FontWeight="SemiBold"
+                                                                           Foreground="{Binding Person.AvatarForeground}"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                <TextBlock Style="{StaticResource Icon}" Text="&#xE716;" FontSize="11"
+                                                                           Foreground="{StaticResource Brush.TextSecondary}"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                           Visibility="{Binding IsAnyone, Converter={StaticResource BoolToVis}}"/>
+                                                            </Grid>
+                                                        </Border>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Label}" Margin="10,0,8,0"
+                                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{StaticResource Brush.Text}"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding CountText}" VerticalAlignment="Center"
+                                                                   FontSize="12" Typography.NumeralAlignment="Tabular"
+                                                                   Foreground="{StaticResource Brush.TextTertiary}"/>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
 
                     <!-- Active event filter chip -->
                     <Border Grid.Column="3" Margin="8,0,0,0" Height="30" Padding="11,0,3,0" CornerRadius="15"
