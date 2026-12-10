@@ -1400,7 +1400,7 @@ public sealed class MainViewModel : ObservableObject
         RestoreDone = true;
 
         var notReached = cancelled || stoppedBecause is not null ? queue.Skip(processed).ToList() : [];
-        _ = RecordRunAsync(site, keepBoth, started, queue.Count, restoredItems, failures, notReached, cancelled, stoppedBecause);
+        HistoryWrite = RecordRunAsync(site, keepBoth, started, queue.Count, restoredItems, failures, notReached, cancelled, stoppedBecause);
 
         if (cancelled)
         {
@@ -1456,6 +1456,9 @@ public sealed class MainViewModel : ObservableObject
         }
         FinishRestore();
     }
+
+    /// <summary>Saving the last restore to history, which finishes after the restore does. Tests wait on it.</summary>
+    internal Task HistoryWrite { get; private set; } = Task.CompletedTask;
 
     private async Task RecordRunAsync(
         SiteInfo site, bool keepBoth, DateTime started, int requested, List<RecycleItem> restoredItems,

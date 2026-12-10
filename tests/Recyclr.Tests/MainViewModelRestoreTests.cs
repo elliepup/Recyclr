@@ -39,8 +39,12 @@ public sealed class MainViewModelRestoreTests : IDisposable
         await WaitForRestoreAsync(vm);
     }
 
-    private static Task WaitForRestoreAsync(MainViewModel vm) =>
-        Ui.WaitUntil(() => vm.RestoreDone && !vm.IsRestoring, "restore to finish");
+    private static async Task WaitForRestoreAsync(MainViewModel vm)
+    {
+        await Ui.WaitUntil(() => vm.RestoreDone && !vm.IsRestoring, "restore to finish");
+        // The history file is written just after; let it finish before Dispose deletes the folder.
+        await vm.HistoryWrite;
+    }
 
     private static async Task<IReadOnlyList<RestoreRun>> RunsAsync(RestoreHistory history, int count)
     {
