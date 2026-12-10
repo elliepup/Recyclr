@@ -14,17 +14,22 @@ public sealed record DetectorOptions(int MinItems, int MaxGapMinutes, int Lookba
 }
 
 /// <summary>
-/// Finds the largest recent burst of deletions by one person: at least
+/// Finds recent bursts of deletions by one person: at least
 /// <see cref="DetectorOptions.MinItems"/> items with no gap longer than
 /// <see cref="DetectorOptions.MaxGap"/>. The recycle bin doesn't say which client did the
 /// deleting, so this is a heuristic, not a record.
 /// </summary>
 public static class DeletionEventDetector
 {
-    public static DeletionEvent? Detect(IEnumerable<RecycleItem> items, DateTime now, DetectorOptions? options = null)
+    /// <summary>The largest event, or null. This is the one the recycle bin's banner shows.</summary>
+    public static DeletionEvent? Detect(IEnumerable<RecycleItem> items, DateTime now, DetectorOptions? options = null) =>
+        DetectAll(items, now, options).OrderByDescending(e => e.Items.Count).FirstOrDefault();
+
+    /// <summary>Every burst that meets the thresholds, newest first. One person can have several.</summary>
+    public static IReadOnlyList<DeletionEvent> DetectAll(IEnumerable<RecycleItem> items, DateTime now, DetectorOptions? options = null)
     {
         var o = options ?? DetectorOptions.Default;
-        List<RecycleItem>? best = null;
+        var events = new List<DeletionEvent>();
         foreach (var group in items.Where(i => now - i.DeletedAt <= o.Lookback).GroupBy(i => i.DeletedBy))
         {
             var sorted = group.OrderBy(i => i.DeletedAt).ToList();
@@ -32,14 +37,15 @@ public static class DeletionEventDetector
             for (int k = 1; k <= sorted.Count; k++)
             {
                 if (k < sorted.Count && sorted[k].DeletedAt - sorted[k - 1].DeletedAt <= o.MaxGap) continue;
-                int count = k - start;
-                if (count >= o.MinItems && (best is null || count > best.Count)) best = sorted.GetRange(start, count);
+                if (k - start >= o.MinItems)
+                {
+                    var burst = sorted.GetRange(start, k - start);
+                    events.Add(new DeletionEvent(burst, burst[0].DeletedBy, burst[0].DeletedAt, burst[^1].DeletedAt, CommonFolder(burst)));
+                }
                 start = k;
             }
         }
-        if (best is null) return null;
-
-        return new DeletionEvent(best, best[0].DeletedBy, best[0].DeletedAt, best[^1].DeletedAt, CommonFolder(best));
+        return [.. events.OrderByDescending(e => e.End)];
     }
 
     /// <summary>Last segment of the deepest folder every item sits in (or is).</summary>

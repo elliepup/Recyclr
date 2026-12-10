@@ -27,6 +27,20 @@ public class DeletionEventDetectorTests
     }
 
     [Fact]
+    public void Finds_every_burst_newest_first_and_the_largest_for_the_banner()
+    {
+        var items = Burst(100, Now.AddHours(-6), TimeSpan.FromSeconds(10))                    // Jamie, early
+            .Concat(Burst(300, Now.AddHours(-4), TimeSpan.FromSeconds(10), Priya, "/Shared Documents/HR"))
+            .Concat(Burst(150, Now.AddHours(-1), TimeSpan.FromSeconds(10)))                     // Jamie again
+            .ToList();
+
+        var all = DeletionEventDetector.DetectAll(items, Now);
+
+        Assert.Equal([150, 300, 100], all.Select(e => e.Items.Count));
+        Assert.Equal(300, DeletionEventDetector.Detect(items, Now)?.Items.Count);
+    }
+
+    [Fact]
     public void Ignores_a_burst_of_99()
     {
         Assert.Null(DeletionEventDetector.Detect(Burst(99, Now.AddHours(-2), TimeSpan.FromSeconds(30)), Now));
