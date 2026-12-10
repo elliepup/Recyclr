@@ -42,7 +42,7 @@ It signs in as you (delegated permissions), so it sees and restores only what yo
 1. Download `Recyclr-<version>-win-x64.zip` from [Releases](../../releases), unzip it, and run
    `Recyclr.exe`. It's self-contained, so there's nothing else to install. It needs 64-bit Windows 10
    or 11.
-2. On first run, Recyclr asks for your organisation's app registration. An Entra admin creates this
+2. On first run, Recyclr asks for your organization's app registration. An Entra admin creates this
    once (see below), and then everyone just signs in.
 3. To look around first, click **Explore with sample data**.
 
@@ -50,7 +50,7 @@ It signs in as you (delegated permissions), so it sees and restores only what yo
   <img src="docs/images/setup.png" width="720" alt="The first-run setup screen">
 </p>
 
-### The app registration (once per organisation)
+### The app registration (once per organization)
 
 In the [Entra admin center](https://entra.microsoft.com), go to **App registrations → New registration**:
 
@@ -77,7 +77,7 @@ first stage is enough.
 | Site collection admin | Both stages, every subsite |
 | Anyone else | The first stage of the site they opened, as far as their permissions allow |
 
-## Handing it out in your organisation
+## Handing it out in your organization
 
 To pre-configure Recyclr so people skip the setup screen, fill in the `appsettings.json` next to
 `Recyclr.exe`:

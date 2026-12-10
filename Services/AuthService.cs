@@ -73,7 +73,7 @@ public sealed class AuthService(AppConfig config, Func<IntPtr> owner)
     public async Task<string> GetTokenAsync(string[] scopes, CancellationToken ct)
     {
         var result = await AcquireAsync(scopes, interactive: true, ct)
-            ?? throw new ServiceException("Sign-in was cancelled.");
+            ?? throw new ServiceException("Sign-in was canceled.");
         return result.AccessToken;
     }
 

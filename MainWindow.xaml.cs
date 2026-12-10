@@ -32,7 +32,7 @@ public partial class MainWindow : Window
         if (DataContext is not MainViewModel { IsRestoring: true } vm) return;
 
         // Closing mid-restore loses nothing: each item is either back or still in the bin.
-        // Ask anyway, because the user may not realise the restore is unfinished.
+        // Ask anyway, because the user may not realize the restore is unfinished.
         var answer = MessageBox.Show(this,
             $"A restore is still running ({vm.RestoreProgressText} items done).\n\n" +
             "If you close now, items already restored stay restored and the rest stay in the recycle bin. " +

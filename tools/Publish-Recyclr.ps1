@@ -5,7 +5,7 @@
 .DESCRIPTION
     Publishes a single Recyclr.exe for 64-bit Windows with the .NET runtime inside, so the PCs it runs
     on need nothing installed. Next to it goes appsettings.json. Give -ClientId and -Tenant to write your
-    organisation's app registration into that file: people who run this copy go straight to sign-in and
+    organization's app registration into that file: people who run this copy go straight to sign-in and
     never see the setup screen. Neither value is a secret.
 
     The result is in dist\Recyclr-<version>\, plus a .zip of that folder to copy to a share or upload

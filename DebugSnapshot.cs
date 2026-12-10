@@ -119,7 +119,7 @@ internal static class DebugSnapshot
             vm.CancelRestoreCommand.Execute(null);
             Save(window, Path.Combine(dir, "7-stopping.png"));
             await Task.Delay(800);
-            Save(window, Path.Combine(dir, "8-cancelled.png"));
+            Save(window, Path.Combine(dir, "8-canceled.png"));
 
             // Restore history: every run above, newest first; export the latest one.
             await Task.Delay(500);
