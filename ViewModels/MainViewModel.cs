@@ -18,6 +18,14 @@ public sealed record PersonOption(Person? Person, string Label, int Count, bool 
     public string CountText => Count.ToString("N0");
 }
 
+/// <summary>A preset in the date filter, with how many items it would show.</summary>
+public sealed record DateOption(DateRange Range, string Label, int Count, bool IsCurrent)
+{
+    public string CountText => Count.ToString("N0");
+}
+
+public enum DateRange { Any, Today, Yesterday, Last7Days, Last30Days, Custom }
+
 public sealed class MainViewModel : ObservableObject
 {
     private const int BatchSize = 100;
@@ -72,6 +80,10 @@ public sealed class MainViewModel : ObservableObject
         OpenPersonPickerCommand = new RelayCommand(OpenPersonPicker, () => Phase == Phase.Ready);
         PickPersonCommand = new RelayCommand<PersonOption>(PickPerson);
         SubmitPersonQueryCommand = new RelayCommand(() => { if (PersonResults.FirstOrDefault() is { } p) PickPerson(p); });
+        OpenDatePickerCommand = new RelayCommand(OpenDatePicker, () => Phase == Phase.Ready);
+        PickDateCommand = new RelayCommand<DateOption>(o => { IsDatePickerOpen = false; SetDateFilter(o?.Range ?? DateRange.Any); ApplyFilter(); });
+        ApplyCustomDatesCommand = new RelayCommand(() => { IsDatePickerOpen = false; SetDateFilter(DateRange.Custom); ApplyFilter(); },
+                                                   () => CanApplyCustomDates);
         ExportRunCommand = new RelayCommand<RestoreRun>(r => _ = ExportRunAsync(r));
         ExportCommand = new RelayCommand(() => _ = ExportAsync(), () => Phase == Phase.Ready && FilteredCount > 0 && !IsRestoring);
         RefreshCommand = new RelayCommand(() => _ = LoadAsync(), () => CurrentSite is not null && !IsRestoring && Phase != Phase.Loading);
@@ -612,6 +624,7 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SearchText));
         SetStage(0);
         SetPersonFilter(null);
+        SetDateFilter(DateRange.Any);
         EventOnly = true;
         _eventDismissed = true;
         RaiseEventChanged();
@@ -669,7 +682,106 @@ public sealed class MainViewModel : ObservableObject
         SetStage(0);
         EventOnly = false;
         SetPersonFilter(null);
+        SetDateFilter(DateRange.Any);
         ApplyFilter();
+    }
+
+    // ---------------------------------------------------------------- date filter
+
+    public RelayCommand OpenDatePickerCommand { get; }
+    public RelayCommand<DateOption> PickDateCommand { get; }
+    public RelayCommand ApplyCustomDatesCommand { get; }
+
+    private DateRange _dateRange = DateRange.Any;
+    // Deleted at or after _dateStart and before _dateEnd; fixed when the filter is chosen.
+    private DateTime _dateStart = DateTime.MinValue, _dateEnd = DateTime.MaxValue;
+
+    public bool HasDateFilter => _dateRange != DateRange.Any;
+
+    public string DateFilterText => _dateRange switch
+    {
+        DateRange.Custom => (_customFrom, _customTo) switch
+        {
+            ({ } f, { } t) when f.Date == t.Date => $"{f:MMM d}",
+            ({ } f, { } t) => $"{f:MMM d} – {t:MMM d}",
+            ({ } f, null) => $"Since {f:MMM d}",
+            (null, { } t) => $"Up to {t:MMM d}",
+            _ => "Any time",
+        },
+        _ => Label(_dateRange),
+    };
+
+    private static string Label(DateRange range) => range switch
+    {
+        DateRange.Today => "Today",
+        DateRange.Yesterday => "Yesterday",
+        DateRange.Last7Days => "Last 7 days",
+        DateRange.Last30Days => "Last 30 days",
+        DateRange.Custom => "Custom",
+        _ => "Any time",
+    };
+
+    /// <summary>Start (inclusive) and end (exclusive) of a range, in whole local days.</summary>
+    private (DateTime Start, DateTime End) Bounds(DateRange range)
+    {
+        var today = Format.Now.Date;
+        return range switch
+        {
+            DateRange.Today => (today, today.AddDays(1)),
+            DateRange.Yesterday => (today.AddDays(-1), today),
+            DateRange.Last7Days => (today.AddDays(-6), DateTime.MaxValue),
+            DateRange.Last30Days => (today.AddDays(-29), DateTime.MaxValue),
+            DateRange.Custom => (_customFrom?.Date ?? DateTime.MinValue, _customTo?.Date.AddDays(1) ?? DateTime.MaxValue),
+            _ => (DateTime.MinValue, DateTime.MaxValue),
+        };
+    }
+
+    private void SetDateFilter(DateRange range)
+    {
+        _dateRange = range;
+        (_dateStart, _dateEnd) = Bounds(range);
+        OnPropertyChanged(nameof(HasDateFilter));
+        OnPropertyChanged(nameof(DateFilterText));
+    }
+
+    private bool _isDatePickerOpen;
+    public bool IsDatePickerOpen { get => _isDatePickerOpen; set => Set(ref _isDatePickerOpen, value); }
+
+    public ObservableCollection<DateOption> DateOptions { get; } = [];
+
+    private void OpenDatePicker()
+    {
+        DateOptions.Clear();
+        foreach (var range in new[] { DateRange.Any, DateRange.Today, DateRange.Yesterday, DateRange.Last7Days, DateRange.Last30Days })
+        {
+            var (start, end) = Bounds(range);
+            DateOptions.Add(new DateOption(range, Label(range), Items.Count(i => i.DeletedAt >= start && i.DeletedAt < end),
+                                           range == _dateRange));
+        }
+        IsDatePickerOpen = true;
+    }
+
+    private DateTime? _customFrom, _customTo;
+    public DateTime? CustomFrom
+    {
+        get => _customFrom;
+        set { if (Set(ref _customFrom, value)) OnCustomDatesChanged(); }
+    }
+    public DateTime? CustomTo
+    {
+        get => _customTo;
+        set { if (Set(ref _customTo, value)) OnCustomDatesChanged(); }
+    }
+
+    public string? CustomDatesError =>
+        _customFrom is { } f && _customTo is { } t && f.Date > t.Date ? "The start date is after the end date." : null;
+    public bool CanApplyCustomDates => (_customFrom is not null || _customTo is not null) && CustomDatesError is null;
+
+    private void OnCustomDatesChanged()
+    {
+        OnPropertyChanged(nameof(CustomDatesError));
+        OnPropertyChanged(nameof(CanApplyCustomDates));
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
     }
 
     // ---------------------------------------------------------------- person filter
@@ -732,6 +844,7 @@ public sealed class MainViewModel : ObservableObject
     {
         if (_eventOnly && !item.IsFromEvent) return false;
         if (_personFilter is not null && item.DeletedBy != _personFilter) return false;
+        if (item.DeletedAt < _dateStart || item.DeletedAt >= _dateEnd) return false;
         if (_stage != 0 && item.Stage != _stage) return false;
         if (string.IsNullOrWhiteSpace(_searchText)) return true;
         var q = _searchText.Trim();

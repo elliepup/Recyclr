@@ -42,6 +42,19 @@ internal static class DebugSnapshot
             vm.ClearFiltersCommand.Execute(null);
             await Task.Delay(300);
 
+            // Date filter: the presets popup, then a custom range applied.
+            vm.OpenDatePickerCommand.Execute(null);
+            vm.CustomFrom = new DateTime(2026, 11, 28);
+            vm.CustomTo = new DateTime(2026, 11, 30);
+            await Task.Delay(400);
+            var datePopup = (System.Windows.Controls.Primitives.Popup)window.FindName("DatePopup");
+            SaveElement((FrameworkElement)datePopup.Child, Path.Combine(dir, "1g-date-picker.png"));
+            vm.ApplyCustomDatesCommand.Execute(null);
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "1h-date-filtered.png"));
+            vm.ClearFiltersCommand.Execute(null);
+            await Task.Delay(300);
+
             // Deletion events page, then "Review & restore" from its row (lands back on the bin).
             vm.IsEventsPage = true;
             await Task.Delay(400);

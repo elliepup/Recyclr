@@ -23,6 +23,43 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
 
+        <!-- The stock DatePicker, toned to match the inputs: rounded, light border, no inner box -->
+        <Style x:Key="DateInput" TargetType="DatePicker">
+            <Setter Property="SelectedDateFormat" Value="Short"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="6,0,2,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="{StaticResource Brush.Surface}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Brush.Border}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DatePicker">
+                        <Border CornerRadius="8" BorderThickness="1" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}" x:Name="Frame">
+                            <Grid x:Name="PART_Root">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <DatePickerTextBox x:Name="PART_TextBox" Padding="{TemplateBinding Padding}"
+                                                   VerticalContentAlignment="Center" BorderThickness="0" Background="Transparent"
+                                                   FontSize="12.5"/>
+                                <Button x:Name="PART_Button" Grid.Column="1" Style="{StaticResource Btn.Icon}" Width="26" Height="26"
+                                        Margin="0,0,2,0" FontSize="12" Content="&#xE787;" Focusable="False"/>
+                                <Popup x:Name="PART_Popup" StaysOpen="False" AllowsTransparency="True"
+                                       PlacementTarget="{Binding ElementName=PART_TextBox}" Placement="Bottom"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="ColHeader" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
@@ -447,6 +484,7 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
@@ -560,8 +598,103 @@
                         </Border>
                     </Popup>
 
+                    <!-- Date filter: presets with counts, or a custom range -->
+                    <Button x:Name="DateButton" Grid.Column="3" Margin="8,0,0,0"
+                            Command="{Binding OpenDatePickerCommand}" ToolTip="Show items deleted in a date range">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource Btn}">
+                                <Setter Property="FontWeight" Value="Normal"/>
+                                <Setter Property="Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasDateFilter}" Value="True">
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.AccentText}"/>
+                                        <Setter Property="Background" Value="{StaticResource Brush.AccentSoft}"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE787;" FontSize="12" Margin="0,0,8,0"/>
+                            <TextBlock Text="{Binding DateFilterText}"/>
+                            <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" Margin="10,1,0,0"
+                                       Foreground="{StaticResource Brush.TextTertiary}"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Popup x:Name="DatePopup" PlacementTarget="{Binding ElementName=DateButton}" Placement="Bottom"
+                           VerticalOffset="4" HorizontalOffset="-8" StaysOpen="False" AllowsTransparency="True"
+                           PopupAnimation="Fade" IsOpen="{Binding IsDatePickerOpen, Mode=TwoWay}">
+                        <Border Width="300" Margin="8,0,20,24" Padding="8" CornerRadius="12" BorderThickness="1"
+                                Background="{StaticResource Brush.Surface}" BorderBrush="{StaticResource Brush.Border}">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.14" Color="#000000"/>
+                            </Border.Effect>
+                            <StackPanel>
+                                <ItemsControl ItemsSource="{Binding DateOptions}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Height="34" Padding="10,0" HorizontalContentAlignment="Stretch"
+                                                    Command="{Binding DataContext.PickDateCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    CommandParameter="{Binding}">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource Btn.Ghost}">
+                                                        <Setter Property="FontWeight" Value="Normal"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                                <Setter Property="Background" Value="{StaticResource Brush.AccentSoft}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="{Binding Label}" VerticalAlignment="Center"
+                                                               Foreground="{StaticResource Brush.Text}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding CountText}" VerticalAlignment="Center"
+                                                               FontSize="12" Typography.NumeralAlignment="Tabular"
+                                                               Foreground="{StaticResource Brush.TextTertiary}"/>
+                                                </Grid>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <Border Margin="2,8,2,0" Padding="0,10,0,2" BorderThickness="0,1,0,0"
+                                        BorderBrush="{StaticResource Brush.BorderSoft}">
+                                    <StackPanel>
+                                        <TextBlock Text="Custom range" Margin="8,0,0,8" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Brush.TextSecondary}"/>
+                                        <Grid Margin="8,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="8"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="From" FontSize="11.5" Margin="0,0,0,4" Foreground="{StaticResource Brush.TextTertiary}"/>
+                                                <DatePicker Style="{StaticResource DateInput}" SelectedDate="{Binding CustomFrom}"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="To" FontSize="11.5" Margin="0,0,0,4" Foreground="{StaticResource Brush.TextTertiary}"/>
+                                                <DatePicker Style="{StaticResource DateInput}" SelectedDate="{Binding CustomTo}"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Margin="8,6,8,0" FontSize="12" Text="{Binding CustomDatesError}" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource Brush.Warn}"/>
+                                        <Button Style="{StaticResource Btn.Primary}" Margin="8,6,8,4" HorizontalAlignment="Right"
+                                                Content="Apply" Command="{Binding ApplyCustomDatesCommand}"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+
                     <!-- Active event filter chip -->
-                    <Border Grid.Column="3" Margin="8,0,0,0" Height="30" Padding="11,0,3,0" CornerRadius="15"
+                    <Border Grid.Column="4" Margin="8,0,0,0" Height="30" Padding="11,0,3,0" CornerRadius="15"
                             Background="{StaticResource Brush.AccentSoft}" VerticalAlignment="Center"
                             Visibility="{Binding EventOnly, Converter={StaticResource BoolToVis}}">
                         <StackPanel Orientation="Horizontal">
@@ -573,7 +706,7 @@
                         </StackPanel>
                     </Border>
 
-                    <TextBlock Grid.Column="4" Text="{Binding ResultSummary}" HorizontalAlignment="Right"
+                    <TextBlock Grid.Column="5" Text="{Binding ResultSummary}" HorizontalAlignment="Right"
                                VerticalAlignment="Center" FontSize="12.5" Typography.NumeralAlignment="Tabular"
                                Foreground="{StaticResource Brush.TextTertiary}"/>
                 </Grid>
@@ -777,7 +910,7 @@
                                             <Run Text="Recyclr "/><Run Text="{Binding VersionText, Mode=OneWay}"/>
                                         </TextBlock>
                                         <TextBlock Style="{StaticResource Settings.Hint}"
-                                                   Text="If something goes wrong, copy the diagnostics into a ticket: version, Windows, connection settings and the recent log. No tokens or passwords; SharePoint error messages in the log can name a file."/>
+                                                   Text="If something goes wrong, copy the diagnostics and send them along: version, Windows, connection settings and the recent log. No tokens or passwords; SharePoint error messages in the log can name a file."/>
                                         <TextBlock Margin="0,6,0,0" FontSize="12" Text="{Binding LogFolder}" TextTrimming="CharacterEllipsis"
                                                    Foreground="{StaticResource Brush.TextSecondary}"/>
                                     </StackPanel>

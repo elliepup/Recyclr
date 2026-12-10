@@ -290,6 +290,76 @@ public sealed class MainViewModelRestoreTests : IDisposable
         Assert.Equal(125, vm.TotalCount);
     });
 
+    /// <summary>One item per day from Nov 1 to Dec 1 (the pinned "today"), at 9:00.</summary>
+    private static List<RecycleItem> OnePerDay() =>
+        Enumerable.Range(0, 31)
+            .Select(d => TestData.Item($"d{d}.txt", id: $"{d + 1}", at: new DateTime(2026, 11, 1, 9, 0, 0).AddDays(d)))
+            .ToList();
+
+    [Theory]
+    [InlineData(DateRange.Any, 31)]
+    [InlineData(DateRange.Today, 1)]
+    [InlineData(DateRange.Yesterday, 1)]
+    [InlineData(DateRange.Last7Days, 7)]
+    [InlineData(DateRange.Last30Days, 30)]
+    public void Date_presets_filter_by_whole_days(DateRange range, int expected) => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(OnePerDay()));
+        vm.OpenDatePickerCommand.Execute(null);
+        var option = vm.DateOptions.Single(o => o.Range == range);
+        Assert.Equal(expected, option.Count); // the count shown is what the filter gives
+
+        vm.PickDateCommand.Execute(option);
+
+        Assert.Equal(expected, vm.FilteredCount);
+        Assert.Equal(range != DateRange.Any, vm.HasDateFilter);
+    });
+
+    [Fact]
+    public void A_custom_range_includes_both_end_days() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(OnePerDay()));
+        vm.CustomFrom = new DateTime(2026, 11, 10);
+        vm.CustomTo = new DateTime(2026, 11, 12);
+        vm.ApplyCustomDatesCommand.Execute(null);
+
+        Assert.Equal(3, vm.FilteredCount);
+        Assert.Equal("Nov 10 – Nov 12", vm.DateFilterText);
+    });
+
+    [Fact]
+    public void A_custom_range_can_be_open_ended_but_not_backwards() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(OnePerDay()));
+        Assert.False(vm.CanApplyCustomDates);
+
+        vm.CustomFrom = new DateTime(2026, 11, 29);
+        Assert.True(vm.CanApplyCustomDates);
+        vm.ApplyCustomDatesCommand.Execute(null);
+        Assert.Equal(3, vm.FilteredCount);
+        Assert.Equal("Since Nov 29", vm.DateFilterText);
+
+        vm.CustomTo = new DateTime(2026, 11, 20);
+        Assert.False(vm.CanApplyCustomDates);
+        Assert.NotNull(vm.CustomDatesError);
+    });
+
+    [Fact]
+    public void The_date_filter_combines_with_others_and_clears_with_them() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(OnePerDay()));
+        vm.OpenDatePickerCommand.Execute(null);
+        vm.PickDateCommand.Execute(vm.DateOptions.Single(o => o.Range == DateRange.Last7Days));
+        vm.SearchText = "d30";
+        Assert.Equal(1, vm.FilteredCount);
+
+        vm.ClearFiltersCommand.Execute(null);
+
+        Assert.Equal(31, vm.FilteredCount);
+        Assert.False(vm.HasDateFilter);
+        Assert.Equal("Any time", vm.DateFilterText);
+    });
+
     [Fact]
     public void Nav_switches_one_page_at_a_time() => Ui.Run(async () =>
     {

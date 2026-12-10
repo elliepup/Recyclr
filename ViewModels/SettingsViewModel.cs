@@ -68,7 +68,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         CopyText?.Invoke(AppInfo.Diagnostics(_running, RunningMode));
         MessageIsError = false;
-        Message = "Diagnostics copied. Paste them into a ticket or email.";
+        Message = "Diagnostics copied.";
     });
     private RelayCommand? _copyDiagnostics;
 

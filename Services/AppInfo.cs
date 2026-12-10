@@ -22,7 +22,7 @@ public static class AppInfo
     public static string Environment =>
         $"{RuntimeInformation.OSDescription} {RuntimeInformation.OSArchitecture}, {RuntimeInformation.FrameworkDescription}";
 
-    /// <summary>What to paste into a ticket: version, environment, connection settings, recent log.</summary>
+    /// <summary>What to send when reporting a problem: version, environment, connection settings, recent log.</summary>
     public static string Diagnostics(AppConfig config, string mode, int logLines = 200)
     {
         var sb = new StringBuilder();
