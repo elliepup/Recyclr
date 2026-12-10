@@ -773,7 +773,7 @@ public sealed class MainViewModel : ObservableObject
         {
             RestoreTitle = $"Restored {restored:N0} items";
             RestoreDetail = keepBoth
-                ? "Both copies were kept; SharePoint renamed one of each pair"
+                ? "They have their original names; the items already there were renamed with a number, like \"Report (1).docx\""
                 : "Everything is back in its original location";
             _toastTimer.Start();
         }

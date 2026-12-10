@@ -49,6 +49,7 @@ public interface IRecycleBinService
     /// <summary>
     /// Restores one batch. Items that fail are reported, not thrown. With <paramref name="keepBoth"/>,
     /// a name conflict is resolved by renaming so the restored item and the existing one both stay.
+    /// SharePoint Online renames the existing item ("Report (1).docx"); the restored one keeps its name.
     /// </summary>
     Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, bool keepBoth, CancellationToken ct);
 }

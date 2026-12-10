@@ -792,7 +792,7 @@
                                 ToolTip="Leave these items in the recycle bin"/>
                         <Button Style="{StaticResource Btn.Primary}" Margin="6,0,0,0" Content="Keep both"
                                 Command="{Binding KeepBothCommand}"
-                                ToolTip="Restore them anyway; SharePoint renames one of each pair"/>
+                                ToolTip="Restore them under their original names; the items already there get a number, like &quot;Report (1).docx&quot;"/>
                     </StackPanel>
                 </Grid>
             </Border>

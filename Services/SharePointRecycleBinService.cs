@@ -162,6 +162,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
     {
         // bRenameExistingItems is what the SharePoint UI sends to keep both copies on a name
         // conflict. It is undocumented, so it is only sent when the user asks to keep both.
+        // Verified live: the item already in the folder becomes "Name (1).ext".
         object body = keepBoth
             ? new { ids = ids.ToArray(), bRenameExistingItems = true }
             : new { ids = ids.ToArray() };
