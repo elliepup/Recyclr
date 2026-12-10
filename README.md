@@ -1,114 +1,142 @@
-# Recyclr
+<p align="center">
+  <img src="docs/images/logo.png" width="96" alt="Recyclr logo">
+</p>
 
-Bulk restore for SharePoint Online recycle bins. Runs as the signed-in user
-(delegated permissions), so it can only see and restore what that user can.
+<h1 align="center">Recyclr</h1>
 
-## Running
+<p align="center">Bulk restore for SharePoint Online recycle bins.</p>
 
-With no `ClientId` configured, the app opens on a setup screen that walks through
-the app registration below and asks for the client and tenant IDs. It also offers
-*Explore with sample data* for the current session; a banner marks sample data
-so it can't pass for a real tenant. Set `RECYCLR_DEMO=1` to start on sample data
-even when a ClientId is set.
+<p align="center">
+  <img src="docs/images/recycle-bin.png" alt="The recycle bin of a site, with a mass deletion detected">
+</p>
 
-Sign-in errors caused by setup (unknown client ID, missing redirect URI, consent
-not granted, single-tenant app with `organizations`) are explained in plain terms
-with a link to Settings, rather than a bare retry.
+When someone deletes thousands of files from a SharePoint site, the browser's recycle bin is painful to
+use: it pages 50 at a time, it's slow to filter, and restoring everything one person deleted takes a
+long time. Recyclr loads a site's whole recycle bin, finds the mass deletion for you, and restores it
+in one go.
 
-To run against a real tenant:
+It signs in as you (delegated permissions), so it sees and restores only what you could in the browser.
 
-1. **Register an app** in the Entra admin center: *App registrations → New registration*.
-   - Supported account types: single tenant while testing; multitenant later.
-2. **Authentication → Add a platform → Mobile and desktop applications**, with both redirect URIs:
-   - `ms-appx-web://microsoft.aad.brokerplugin/<client-id>` (Windows account broker)
-   - `http://localhost` (fallback when the broker is unavailable)
-3. **API permissions** (all *Delegated*), then *Grant admin consent*:
+## What it does
+
+- **Loads the whole bin**, past SharePoint's 5,000-item pages, first and second stage. It was tested on
+  bins of 12,000+ items.
+- **Finds mass deletions:** bursts of many items deleted by one person in a short time. Then you can
+  review a burst and restore it in one click.
+- **Filters and sorts** by name, location, person, date and stage, and exports any view to CSV.
+- **Restores in bulk** with progress and cancel. When a file with the same name is already
+  back in its folder, you choose **Skip** or **Keep both**.
+- **Keeps a restore history** on your computer, because SharePoint doesn't record restores. Each run
+  can be exported to CSV.
+- **Remembers recent sites,** so you don't have to wait for a big bin to load before you pick the site
+  you want.
+
+| Deletion events | Name conflicts |
+|---|---|
+| ![Deletion events](docs/images/deletion-events.png) | ![Keep both or skip](docs/images/name-conflicts.png) |
+| **Choosing a site** | **Restore history** |
+| ![Site chooser](docs/images/site-chooser.png) | ![Restore history](docs/images/restore-history.png) |
+
+## Getting started
+
+1. Download `Recyclr-<version>-win-x64.zip` from [Releases](../../releases), unzip it, and run
+   `Recyclr.exe`. It's self-contained, so there's nothing else to install. It needs 64-bit Windows 10
+   or 11.
+2. On first run, Recyclr asks for your organization's app registration. An Entra admin creates this
+   once (see below), and then everyone just signs in.
+3. To look around first, click **Explore with sample data**.
+
+<p align="center">
+  <img src="docs/images/setup.png" width="720" alt="The first-run setup screen">
+</p>
+
+### The app registration (once per organization)
+
+In the [Entra admin center](https://entra.microsoft.com), go to **App registrations → New registration**:
+
+1. **Name** it Recyclr. Choose **Single tenant**.
+2. **Authentication → Add a platform → Mobile and desktop applications.** Add both redirect URIs:
+   - `ms-appx-web://microsoft.aad.brokerplugin/<client-id>`
+   - `http://localhost`
+3. **API permissions.** Add these, all *Delegated*, then click **Grant admin consent**:
    - Microsoft Graph: `User.Read`, `Sites.Read.All`
-   - SharePoint: `AllSites.FullControl`. SharePoint caps the app at this permission as well as the user's
-     own rights; with `AllSites.Write` or `.Manage`, site collection admins get only the site's own bin
-     (first stage), not the site collection bin or second stage. *Settings* can switch to Write or Manage.
-4. Enter the client and tenant IDs on the setup screen (or later in *Settings*;
-   they're saved in `%LOCALAPPDATA%\Recyclr\settings.json` and changes reconnect
-   without a restart). For development you can instead create
-   `appsettings.Local.json` next to `appsettings.json` (it is git-ignored):
+   - SharePoint: `AllSites.FullControl`
+4. Copy the **Application (client) ID** and **Directory (tenant) ID** from the Overview page into
+   Recyclr's setup screen.
 
-   ```json
-   { "ClientId": "<client-id>", "Tenant": "<tenant-id>" }
-   ```
+The registration has no client secret, because Recyclr is a public client. Both IDs are safe to share.
 
-   `Tenant` defaults to `organizations` (any work account).
+**Why FullControl.** SharePoint limits an app to the lower of its own permission and the user's rights.
+With `AllSites.Write` or `AllSites.Manage`, even a site collection admin gets only the site's own bin
+(first stage). The site collection bin and the second stage need `AllSites.FullControl`. Recyclr still
+can't do anything the signed-in user couldn't do. You can pick a lower permission in **Settings** if
+first stage is enough.
 
-Local state (last site, settings, token cache, restore history) lives in `%LOCALAPPDATA%\Recyclr`.
+| Signed-in user | Sees |
+|---|---|
+| Site collection admin | Both stages, every subsite |
+| Anyone else | The first stage of the site they opened, as far as their permissions allow |
 
-## Packaging
+## Handing it out in your organization
+
+To pre-configure Recyclr so people skip the setup screen, fill in the `appsettings.json` next to
+`Recyclr.exe`:
+
+```json
+{
+  "ClientId": "<client-id>",
+  "Tenant": "<tenant-id>",
+  "SharePointScopes": [ "AllSites.FullControl" ]
+}
+```
+
+You can also build a package with these filled in (see *Building*). Then copy the folder to a share,
+or wrap it as an Intune Win32 app.
+
+- **Code signing.** The exe isn't signed. AppLocker needs a path or hash rule for it. SmartScreen
+  warns only when the exe was downloaded from the internet, not when it comes from a share or Intune.
+- **AppLocker or WDAC DLL rules.** On first run, the single exe unpacks its native DLLs to
+  `%TEMP%\.net`. If DLL rules block that, build with `-Folder` to keep the DLLs next to the exe.
+- **Where data is kept.** Everything (settings, sign-in cache, recent sites, restore history and logs)
+  lives in `%LOCALAPPDATA%\Recyclr`, per Windows user.
+- **Getting help with a problem.** Use **Settings → Copy diagnostics**. It copies the version, the
+  connection settings and the recent log, with tokens scrubbed out.
+
+## Building
+
+You need the .NET 10 SDK on Windows.
 
 ```powershell
-.\tools\Publish-Recyclr.ps1 -ClientId <client-id> -Tenant <tenant-id>
+dotnet run                                   # run from source
+dotnet test tests/Recyclr.Tests              # unit tests; none talk to a tenant
+.\tools\Publish-Recyclr.ps1                  # dist\Recyclr-<version>\Recyclr.exe and a zip
+.\tools\Publish-Recyclr.ps1 -ClientId <id> -Tenant <id>   # the same, pre-configured
 ```
 
-This makes `dist\Recyclr-<version>\` and a zip of it, holding two files:
+For development, put your IDs in `appsettings.Local.json` next to `appsettings.json`. Git ignores it,
+and it's never included in a package. To start on sample data even when an ID is set, use
+`RECYCLR_DEMO=1`.
 
-- `Recyclr.exe`, about 60 MB, self-contained. The .NET runtime is inside it, so nothing needs installing.
-  It runs from anywhere (a share, `C:\Program Files\Recyclr`, a user's Downloads) and keeps its data in
-  `%LOCALAPPDATA%\Recyclr` per Windows user.
-- `appsettings.json`, holding the connection. With `-ClientId`/`-Tenant`, people go straight to sign-in.
-  Without them, they get the setup screen. Neither value is a secret. Settings saved in the app override
-  this file.
+`tools/Seed-RecycleBin.ps1` fills a test site's recycle bin with thousands of items, for testing at
+scale.
 
-The version comes from `<Version>` in `Recyclr.csproj`; bump it for each release. Settings shows it, and
-so does every log.
+### Releasing
 
-**Deploying.** Copy the folder to a share, or wrap it as an Intune Win32 app (`IntuneWinAppUtil.exe` on
-the folder, install command copying it to `%ProgramFiles%\Recyclr`, detection on `Recyclr.exe`'s
-version). The exe isn't signed. AppLocker must allow it (path or hash rule). Windows SmartScreen warns
-about an unsigned exe only when it was downloaded from the internet, not when it comes from a share or
-Intune.
+1. Bump `<Version>` in `Recyclr.csproj`.
+2. Commit, then tag and push:
 
-**AppLocker/WDAC DLL rules.** A single-file exe unpacks its native DLLs (WPF, the sign-in broker) to
-`%TEMP%\.net` on first run. Where DLL rules would block that, publish with `-Folder` to keep them as
-loose files next to the exe.
+   ```powershell
+   git tag -a v1.1.0 -m "Recyclr 1.1.0"
+   git push origin main v1.1.0
+   ```
 
-**The app registration** is the one under *Running*, with `AllSites.FullControl`. Admin consent is
-granted once per tenant. Every user still needs their own SharePoint rights: the app does nothing they
-couldn't do themselves.
-
-## Tests
-
-```
-dotnet test tests/Recyclr.Tests
-```
-
-Covers the mass-deletion detector, mapping SharePoint items, paging, the restore fallback and
-conflict detection (against a fake HTTP handler), CSV export, restore history, and the restore
-flow in the view model (conflicts, keep both, cancel, stop on error). Nothing talks to a tenant.
-
-`tools/Seed-RecycleBin.ps1` (on the `seed-script` branch) fills a test site's bin with 12,000+
-items for testing at scale.
-
-## What sees what
-
-| Signed-in user | Bin used | Sees |
-|---|---|---|
-| Site collection admin | `_api/site` | Both stages, every subsite |
-| Anyone else | `_api/web` | First stage of the site they opened, as their permissions allow |
-
-## Verified against a live tenant
-
-- Sign-in, loading a site's bin and restoring with `AllSites.Write`. With Write, the site collection bin
-  (`_api/site/...`) is refused (403) even for an admin who can read it in a browser.
-- Name conflicts: `RestoreByIds` fails with "already exists"; with `bRenameExistingItems: true` it restores
-  the item under its own name and renames the one already there to `Name (1).ext`.
-- Paging past 5,000 items: `GetRecycleBinItems` over REST with an `@p` alias for `pagingInfo`, empty on the
-  first page, then `id=…&title=…` (the format PnP PowerShell uses over CSOM). 6,093 items loaded in about 21 s.
-
-## Not yet verified against a live tenant
-
-- Second-stage items and the site collection bin with `AllSites.FullControl`. The app tries the site
-  collection bin and falls back to the site's bin on a 403.
-- Restoring as an ordinary site member (IT, the main users, are always admins).
+The [Release workflow](.github/workflows/release.yml) runs the tests, builds the zip and publishes a
+GitHub release. The tag has to match `<Version>`.
 
 ## Layout
 
-- `Services/` – auth (MSAL + WAM), the SharePoint and sample-data services, mass-deletion detection
-- `ViewModels/MainViewModel.cs` – all UI state
-- `Models/` – recycle bin items, file kinds, avatars, sample data
+- `Services/`: sign-in (MSAL with the Windows broker), SharePoint REST, the sample-data service,
+  mass-deletion detection, restore history, logging
+- `ViewModels/`: all UI state (`MainViewModel`, settings, sorting)
+- `Models/`: recycle bin items, file kinds, sample data
+- `MainWindow.xaml`, `Themes/Theme.xaml`: the UI

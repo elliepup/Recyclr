@@ -1408,7 +1408,7 @@ public sealed class MainViewModel : ObservableObject
             var notRestored = failures.Select(f => f.Item).Concat(queue.Skip(processed)).ToList();
             SetSelection(notRestored, true);
             RestoreHadErrors = true;
-            RestoreTitle = $"Cancelled · restored {restored:N0} of {Format.Count(queue.Count, "item")}";
+            RestoreTitle = $"Canceled · restored {restored:N0} of {Format.Count(queue.Count, "item")}";
             RestoreDetail = $"The other {notRestored.Count:N0} are still in the recycle bin and still selected. Restore again to carry on.";
             FinishRestore();
             return;
@@ -1467,7 +1467,7 @@ public sealed class MainViewModel : ObservableObject
         foreach (var f in failures.Where(f => !notReachedSet.Contains(f.Item)))
             items.Add(RunItem(f.Item, f.IsNameConflict ? RestoreOutcome.NameConflict : RestoreOutcome.Failed, f.Message));
         foreach (var i in notReached)
-            items.Add(RunItem(i, RestoreOutcome.NotRestored, cancelled ? "Cancelled before this item's batch" : stoppedBecause));
+            items.Add(RunItem(i, RestoreOutcome.NotRestored, cancelled ? "Canceled before this item's batch" : stoppedBecause));
 
         var run = new RestoreRun
         {
@@ -1489,7 +1489,7 @@ public sealed class MainViewModel : ObservableObject
         Log.Info($"Restore on {site.Url}{(keepBoth ? " (keep both)" : "")}: {run.Restored:N0} of {Format.Count(requested, "item")} restored, " +
                  $"{run.Conflicts:N0} name conflicts, {run.Failed:N0} failed, {run.NotRestored:N0} not reached, " +
                  $"{(run.Finished - run.Started).TotalSeconds:0}s" +
-                 (cancelled ? ", cancelled" : "") + (stoppedBecause is null ? "" : $", stopped: {stoppedBecause}") +
+                 (cancelled ? ", canceled" : "") + (stoppedBecause is null ? "" : $", stopped: {stoppedBecause}") +
                  (failures.FirstOrDefault(f => !f.IsNameConflict) is { } first ? $". First error: {first.Message}" : ""));
         try
         {

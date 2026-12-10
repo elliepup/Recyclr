@@ -223,7 +223,7 @@ public class SharePointRecycleBinServiceTests
     }
 
     [Fact]
-    public async Task Cancelling_isnt_retried()
+    public async Task Canceling_isnt_retried()
     {
         using var cts = new CancellationTokenSource();
         var handler = new FakeHandler(_ => { cts.Cancel(); throw new TaskCanceledException(); });
@@ -384,7 +384,7 @@ public class SharePointRecycleBinServiceTests
     [InlineData("A file with the name x.docx already exists.", "-1, Microsoft.SharePoint.SPException", true)]
     [InlineData("Something else.", "-2130575257, Microsoft.SharePoint.SPException", true)]
     [InlineData("Access denied.", "-2147024891, System.UnauthorizedAccessException", false)]
-    public void Recognises_name_conflicts(string message, string code, bool expected)
+    public void Recognizes_name_conflicts(string message, string code, bool expected)
     {
         Assert.Equal(expected, SharePointRecycleBinService.IsNameConflict(new ServiceException(message, 400, code)));
     }

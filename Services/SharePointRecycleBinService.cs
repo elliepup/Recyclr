@@ -186,7 +186,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
 
     /// <summary>
     /// The network failed rather than SharePoint answering: a reset or closed connection, or the
-    /// request timing out. Not the user cancelling, and not an HTTP error status (those are answers).
+    /// request timing out. Not the user canceling, and not an HTTP error status (those are answers).
     /// </summary>
     internal static bool IsDroppedConnection(Exception ex, CancellationToken ct) =>
         !ct.IsCancellationRequested && ex switch

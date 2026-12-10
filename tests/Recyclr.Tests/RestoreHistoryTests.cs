@@ -47,7 +47,7 @@ public sealed class RestoreHistoryTests : IDisposable
         await history.SaveAsync(run, [
             RunItem("a", RestoreOutcome.Restored),
             RunItem("b", RestoreOutcome.NameConflict, "already exists"),
-            RunItem("c", RestoreOutcome.NotRestored, "Cancelled"),
+            RunItem("c", RestoreOutcome.NotRestored, "Canceled"),
         ]);
 
         var items = await history.LoadItemsAsync(history.Load(Site).Single());
@@ -83,7 +83,7 @@ public sealed class RestoreHistoryTests : IDisposable
     [InlineData(false, false, 2, "Restored")]
     [InlineData(true, false, 2, "Restored, kept both")]
     [InlineData(false, false, 1, "Partly restored")]
-    [InlineData(false, true, 1, "Cancelled")]
+    [InlineData(false, true, 1, "Canceled")]
     public void Describes_the_result(bool keepBoth, bool cancelled, int restored, string expected)
     {
         var run = new RestoreRun { Requested = 2, Restored = restored, KeepBoth = keepBoth, Cancelled = cancelled };

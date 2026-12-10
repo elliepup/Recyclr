@@ -153,7 +153,7 @@ public sealed class MainViewModelRestoreTests : IDisposable
         Assert.Single(service.Calls);          // the running batch finished, no new one started
         Assert.Equal(150, vm.TotalCount);
         Assert.Equal(150, vm.SelectedCount);   // carrying on is one click
-        Assert.StartsWith("Cancelled", vm.RestoreTitle);
+        Assert.StartsWith("Canceled", vm.RestoreTitle);
         var run = (await RunsAsync(history, 1)).Single();
         Assert.Equal((true, 100, 150), (run.Cancelled, run.Restored, run.NotRestored));
     });

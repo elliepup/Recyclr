@@ -1,0 +1,62 @@
+# Builds Recyclr.exe and publishes a GitHub release when a version tag is pushed:
+#
+#   git tag -a v1.1.0 -m "Recyclr 1.1.0" && git push origin v1.1.0
+#
+# The tag must match <Version> in Recyclr.csproj. For a tag pushed before this workflow
+# existed, run it from the Actions tab and type the tag.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and release, e.g. v1.0.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Check the tag matches the version
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content Recyclr.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if ("v$version" -ne $env:TAG) { throw "Tag $env:TAG doesn't match <Version>$version</Version> in Recyclr.csproj" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Test
+        run: dotnet test tests/Recyclr.Tests -c Release
+
+      # No client ID: the released zip opens on the setup screen. An organization fills in
+      # appsettings.json (or runs the script with -ClientId/-Tenant) before handing it out.
+      - name: Build Recyclr.exe
+        shell: pwsh
+        run: ./tools/Publish-Recyclr.ps1
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "dist/Recyclr-$env:VERSION-win-x64.zip"
+          $notes = @"
+          Download **Recyclr-$env:VERSION-win-x64.zip**, unzip it and run ``Recyclr.exe``. It's self-contained: nothing else to install. Windows 10/11, 64-bit.
+
+          The first run opens on a setup screen for your organization's app registration (see the README). To skip it for everyone, put your client and tenant IDs in ``appsettings.json`` before handing the folder out.
+          "@
+          gh release create $env:TAG $zip --title "Recyclr $env:VERSION" --notes $notes --generate-notes --verify-tag

@@ -34,7 +34,7 @@ public sealed class RestoreRun
     public string RequestedText => Format.Count(Requested, "item");
 
     public string ResultText =>
-        Cancelled ? "Cancelled"
+        Cancelled ? "Canceled"
         : StoppedBecause is not null ? "Stopped on an error"
         : !HadProblems ? (KeepBoth ? "Restored, kept both" : "Restored")
         : "Partly restored";

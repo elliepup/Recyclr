@@ -3,7 +3,7 @@ using System.Net.Http;
 namespace Recyclr.Services;
 
 /// <summary>
-/// Retries 429 and 503 responses, honouring Retry-After as SharePoint Online asks.
+/// Retries 429 and 503 responses, honoring Retry-After as SharePoint Online asks.
 /// Request content must be re-readable (StringContent is).
 /// </summary>
 public sealed class ThrottlingHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
