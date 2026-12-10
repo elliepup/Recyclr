@@ -42,6 +42,17 @@ internal static class DebugSnapshot
             vm.ClearFiltersCommand.Execute(null);
             await Task.Delay(300);
 
+            // Sorting: by name (A to Z), then by size twice (largest first, then smallest), then back.
+            vm.SortCommand.Execute("Name");
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "1i-sort-name.png"));
+            vm.SortCommand.Execute("Size");
+            vm.SortCommand.Execute("Size");
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "1j-sort-size-asc.png"));
+            vm.SortCommand.Execute("Deleted");
+            await Task.Delay(300);
+
             // Date filter: the presets popup, then a custom range applied.
             vm.OpenDatePickerCommand.Execute(null);
             vm.CustomFrom = new DateTime(2026, 11, 28);

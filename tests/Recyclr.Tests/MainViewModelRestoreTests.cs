@@ -361,6 +361,42 @@ public sealed class MainViewModelRestoreTests : IDisposable
     });
 
     [Fact]
+    public void Header_clicks_sort_and_flip_direction() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(TestData.Items(12)));
+        Assert.Equal((SortColumn.Deleted, true), (vm.SortBy, vm.SortDescending));
+        Assert.Equal("File 12.txt", vm.View.Cast<RecycleItem>().First().Name);
+
+        vm.SortCommand.Execute("Name");
+        Assert.Equal((SortColumn.Name, false), (vm.SortBy, vm.SortDescending));
+        Assert.Equal(["File 1.txt", "File 2.txt"], vm.View.Cast<RecycleItem>().Take(2).Select(i => i.Name));
+
+        vm.SortCommand.Execute("Name");
+        Assert.True(vm.SortDescending);
+        Assert.Equal("File 12.txt", vm.View.Cast<RecycleItem>().First().Name);
+    });
+
+    [Fact]
+    public void The_sort_survives_a_refresh_and_export_follows_it() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(TestData.Items(3)));
+        vm.SortCommand.Execute("Name");
+        vm.RefreshCommand.Execute(null);
+        await Ui.WaitUntil(() => vm.Phase == Phase.Ready && vm.TotalCount == 3, "reload");
+
+        Assert.Equal(SortColumn.Name, vm.SortBy);
+        Assert.Equal(["File 1.txt", "File 2.txt", "File 3.txt"], vm.View.Cast<RecycleItem>().Select(i => i.Name));
+
+        var path = Path.Combine(_historyRoot, "export.csv");
+        Directory.CreateDirectory(_historyRoot);
+        vm.PickExportPath = _ => path;
+        vm.ExportCommand.Execute(null);
+        await Ui.WaitUntil(() => File.Exists(path) && new FileInfo(path).Length > 0, "export");
+        var names = File.ReadAllLines(path).Skip(1).Select(l => l.Split(',')[0].Trim('"')).ToArray();
+        Assert.Equal(["File 1.txt", "File 2.txt", "File 3.txt"], names);
+    });
+
+    [Fact]
     public void Nav_switches_one_page_at_a_time() => Ui.Run(async () =>
     {
         var (vm, _) = await OpenAsync(new FakeService(TestData.Items(1)));

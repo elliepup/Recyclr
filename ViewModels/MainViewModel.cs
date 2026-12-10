@@ -501,7 +501,34 @@ public sealed class MainViewModel : ObservableObject
     {
         var view = new CollectionViewSource { Source = items }.View;
         view.Filter = o => Matches((RecycleItem)o);
+        if (view is ListCollectionView list) list.CustomSort = _sort;
         return view;
+    }
+
+    // ---------------------------------------------------------------- sorting
+
+    private ItemSort _sort = new(SortColumn.Deleted, descending: true);
+
+    public SortColumn SortBy => _sort.Column;
+    /// <summary>The sorted column's name, for the headers' triggers.</summary>
+    public string SortKey => _sort.Column.ToString();
+    public bool SortDescending => _sort.Descending;
+
+    /// <summary>A header click: the same column flips direction, another starts at its natural direction.</summary>
+    public RelayCommand<string> SortCommand => _sortCommand ??= new RelayCommand<string>(name =>
+    {
+        if (!Enum.TryParse<SortColumn>(name, out var column)) return;
+        SetSort(column, column == _sort.Column ? !_sort.Descending : ItemSort.DescendingByDefault(column));
+    });
+    private RelayCommand<string>? _sortCommand;
+
+    private void SetSort(SortColumn column, bool descending)
+    {
+        _sort = new ItemSort(column, descending);
+        if (View is ListCollectionView list) list.CustomSort = _sort;
+        OnPropertyChanged(nameof(SortBy));
+        OnPropertyChanged(nameof(SortKey));
+        OnPropertyChanged(nameof(SortDescending));
     }
 
     /// <summary>Swaps the whole list at once; adding 10k items one by one would refilter 10k times.</summary>
@@ -988,7 +1015,7 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>Set by the window: shows a save dialog for the suggested file name, returns the path or null.</summary>
     public Func<string, string?>? PickExportPath { get; set; }
 
-    /// <summary>Exports what the filters show (not just the selection), newest first, as on screen.</summary>
+    /// <summary>Exports what the filters show (not just the selection), in the order on screen.</summary>
     private async Task ExportAsync()
     {
         if (CurrentSite is not { } site || PickExportPath is null) return;
@@ -998,7 +1025,7 @@ public sealed class MainViewModel : ObservableObject
         suggested = string.Concat(suggested.Split(System.IO.Path.GetInvalidFileNameChars()));
         if (PickExportPath(suggested) is not { } path) return;
 
-        var items = Items.Where(Matches).ToList();
+        var items = View.Cast<RecycleItem>().ToList(); // filtered and sorted as on screen
         try
         {
             await CsvExporter.WriteAsync(path, site.Url, items);

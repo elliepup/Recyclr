@@ -60,6 +60,30 @@
             </Setter>
         </Style>
 
+        <!-- A clickable column header: header text, an arrow on the sorted column -->
+        <Style x:Key="SortHeader" TargetType="Button">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource Brush.TextTertiary}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent" Padding="0,6">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource Brush.Text}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <Style x:Key="ColHeader" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
@@ -1173,17 +1197,161 @@
                                 <CheckBox Style="{StaticResource Check}" HorizontalAlignment="Center"
                                           VerticalAlignment="Center" ToolTip="Select every matching item"
                                           IsChecked="{Binding AllMatchingSelected}"/>
-                                <TextBlock Grid.Column="1" Margin="2,0,0,0" Style="{StaticResource ColHeader}" Text="Name"/>
-                                <TextBlock Grid.Column="2" Style="{StaticResource ColHeader}" Text="Original location"/>
-                                <TextBlock Grid.Column="3" Style="{StaticResource ColHeader}" Text="Deleted by"/>
-                                <StackPanel Grid.Column="4" Orientation="Horizontal">
-                                    <TextBlock Style="{StaticResource ColHeader}" Text="Deleted"
-                                               Foreground="{StaticResource Brush.TextSecondary}"/>
-                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE74B;" FontSize="9" Margin="5,1,0,0"
-                                               Foreground="{StaticResource Brush.TextSecondary}"/>
-                                </StackPanel>
-                                <TextBlock Grid.Column="5" Margin="0,0,12,0" HorizontalAlignment="Right"
-                                           Style="{StaticResource ColHeader}" Text="Size"/>
+                                <Button Grid.Column="1" Margin="2,0,0,0" HorizontalAlignment="Left" Style="{StaticResource SortHeader}"
+                                        Command="{Binding SortCommand}" CommandParameter="Name" ToolTip="Sort by name">
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SortKey}" Value="Name">
+                                                        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <TextBlock Text="Name"/>
+                                        <TextBlock FontSize="9" Margin="5,1,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                                    <Setter Property="Text" Value="&#xE74B;"/>
+                                                    <Setter Property="Visibility" Value="Hidden"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding SortKey}" Value="Name">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding SortDescending}" Value="False">
+                                                            <Setter Property="Text" Value="&#xE74A;"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="2" HorizontalAlignment="Left" Style="{StaticResource SortHeader}"
+                                        Command="{Binding SortCommand}" CommandParameter="Location" ToolTip="Sort by original location">
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SortKey}" Value="Location">
+                                                        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <TextBlock Text="Original location"/>
+                                        <TextBlock FontSize="9" Margin="5,1,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                                    <Setter Property="Text" Value="&#xE74B;"/>
+                                                    <Setter Property="Visibility" Value="Hidden"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding SortKey}" Value="Location">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding SortDescending}" Value="False">
+                                                            <Setter Property="Text" Value="&#xE74A;"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="3" HorizontalAlignment="Left" Style="{StaticResource SortHeader}"
+                                        Command="{Binding SortCommand}" CommandParameter="DeletedBy" ToolTip="Sort by who deleted it">
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SortKey}" Value="DeletedBy">
+                                                        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <TextBlock Text="Deleted by"/>
+                                        <TextBlock FontSize="9" Margin="5,1,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                                    <Setter Property="Text" Value="&#xE74B;"/>
+                                                    <Setter Property="Visibility" Value="Hidden"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding SortKey}" Value="DeletedBy">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding SortDescending}" Value="False">
+                                                            <Setter Property="Text" Value="&#xE74A;"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="4" HorizontalAlignment="Left" Style="{StaticResource SortHeader}"
+                                        Command="{Binding SortCommand}" CommandParameter="Deleted" ToolTip="Sort by when it was deleted">
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SortKey}" Value="Deleted">
+                                                        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <TextBlock Text="Deleted"/>
+                                        <TextBlock FontSize="9" Margin="5,1,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                                    <Setter Property="Text" Value="&#xE74B;"/>
+                                                    <Setter Property="Visibility" Value="Hidden"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding SortKey}" Value="Deleted">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding SortDescending}" Value="False">
+                                                            <Setter Property="Text" Value="&#xE74A;"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="5" Margin="0,0,12,0" HorizontalAlignment="Right" Style="{StaticResource SortHeader}"
+                                        Command="{Binding SortCommand}" CommandParameter="Size" ToolTip="Sort by size">
+                                    <StackPanel Orientation="Horizontal">
+                                        <StackPanel.Style>
+                                            <Style TargetType="StackPanel">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SortKey}" Value="Size">
+                                                        <Setter Property="TextElement.Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </StackPanel.Style>
+                                        <TextBlock Text="Size"/>
+                                        <TextBlock FontSize="9" Margin="5,1,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                                    <Setter Property="Text" Value="&#xE74B;"/>
+                                                    <Setter Property="Visibility" Value="Hidden"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding SortKey}" Value="Size">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding SortDescending}" Value="False">
+                                                            <Setter Property="Text" Value="&#xE74A;"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Button>
                             </Grid>
                         </Border>
 
