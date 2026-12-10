@@ -1,5 +1,3 @@
-#Requires -Version 7.2
-#Requires -Modules PnP.PowerShell
 <#
 .SYNOPSIS
 Fills a test site's recycle bin with thousands of items, for testing Recyclr at scale.
@@ -17,7 +15,17 @@ What a load and restore of the result exercises:
   - The mass-deletion card: every item is deleted by you within a few minutes.
 
 Use a test site only. Everything is created inside one new folder, "Recyclr seed <timestamp>".
-Runtime is roughly 10-20 minutes for 12,000 files; most of it is the upload.
+Runtime is roughly 20-40 minutes for 12,000 files at the default 3 at a time; most of it is the
+upload. Throttling here is per user and per app: it slows this script (PnP waits and retries)
+and anything else you run with Recyclr's registration, not the rest of the organization.
+
+.PARAMETER ExistingFolder
+Carry on with a seed folder from an earlier run that was stopped, e.g. "Recyclr seed 20261210-1030".
+Files already there are kept, only the missing ones are uploaded (up to -FileCount), and then
+everything in the folder is recycled as usual.
+
+.PARAMETER ThrottleLimit
+Files uploaded or recycled at the same time. 8 got throttled on a real tenant; 2-3 stays clear.
 
 .PARAMETER ClientId
 Defaults to ClientId (and Tenant) in appsettings.Local.json, so it signs in through Recyclr's own
@@ -30,7 +38,13 @@ URI that PnP's interactive sign-in uses.
 .EXAMPLE
 ./tools/Seed-RecycleBin.ps1 -SiteUrl https://contoso.sharepoint.com/sites/recyclr-test -FileCount 500
 A quick run to check the script works before the full one.
+
+.EXAMPLE
+./tools/Seed-RecycleBin.ps1 -SiteUrl https://contoso.sharepoint.com/sites/recyclr-test -ExistingFolder "Recyclr seed 20261210-1030"
+Finishes a run that was stopped partway through the upload.
 #>
+#Requires -Version 7.2
+#Requires -Modules PnP.PowerShell
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $SiteUrl,
@@ -40,7 +54,8 @@ param(
     [string] $LibraryUrl = 'Shared Documents',
     [ValidateRange(1, 100000)] [int] $FileCount = 12000,
     [ValidateRange(0, 1000)] [int] $ConflictCount = 25,
-    [ValidateRange(1, 16)] [int] $ThrottleLimit = 8
+    [string] $ExistingFolder,
+    [ValidateRange(1, 16)] [int] $ThrottleLimit = 3
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,8 +78,15 @@ $conn = Connect-PnPOnline @connectArgs
 
 # ------------------------------------------------------------------ plan
 
-$stamp = Get-Date -Format 'yyyyMMdd-HHmm'
-$root = "$LibraryUrl/Recyclr seed $stamp"
+if ($ExistingFolder) {
+    # Accept a bare folder name or a path that already starts with the library.
+    $ExistingFolder = $ExistingFolder.Trim('/')
+    $root = if ($ExistingFolder.StartsWith("$LibraryUrl/", 'OrdinalIgnoreCase')) { $ExistingFolder } else { "$LibraryUrl/$ExistingFolder" }
+}
+else {
+    $root = "$LibraryUrl/Recyclr seed $(Get-Date -Format 'yyyyMMdd-HHmm')"
+}
+$rootName = $root.Substring($root.LastIndexOf('/') + 1)
 
 # 10 areas x 3 subfolders, plus one folder with an awkward name.
 $folders = [System.Collections.Generic.List[string]]::new()
@@ -80,6 +102,23 @@ $files = @(foreach ($i in 1..$FileCount) {
     $name = if ($i % 40 -eq 0) { "$($awkward[[int]($i / 40) % $awkward.Count]) $i.txt" } else { 'File {0:D5}.txt' -f $i }
     [pscustomobject]@{ Folder = $folders[$i % $folders.Count]; Name = $name }
 })
+
+# Files already in an existing seed folder: kept, and recycled along with the new ones.
+$existing = @()
+if ($ExistingFolder) {
+    Write-Host "Listing files already in $root…"
+    $webPath = (Get-PnPWeb -Connection $conn).ServerRelativeUrl.TrimEnd('/')
+    try { $found = @(Get-PnPFolderItem -FolderSiteRelativeUrl $root -ItemType File -Recursive -Connection $conn) }
+    catch { throw "Couldn't read $root. Check the folder name (it should look like 'Recyclr seed 20261210-1030'). $($_.Exception.Message)" }
+    $existing = @(foreach ($file in $found) {
+        $path = $file.ServerRelativeUrl.Substring($webPath.Length + 1)
+        $slash = $path.LastIndexOf('/')
+        [pscustomobject]@{ Folder = $path.Substring(0, $slash); Name = $path.Substring($slash + 1) }
+    })
+    $existingSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($existing | ForEach-Object { "$($_.Folder)/$($_.Name)" }), [System.StringComparer]::OrdinalIgnoreCase)
+    $files = @($files | Where-Object { -not $existingSet.Contains("$($_.Folder)/$($_.Name)") })
+    Write-Host "$($existing.Count) files are already there; $($files.Count) more to upload."
+}
 
 Write-Host "Creating $($folders.Count) folders under $root…"
 foreach ($f in $folders) { $null = Resolve-PnPFolder -SiteRelativePath $f -Connection $conn }
@@ -121,7 +160,7 @@ $uploadFailed = Invoke-Chunked -Items $files -Activity 'Uploading files' -Action
     finally { $stream.Dispose() }
 }
 $failedSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($uploadFailed | ForEach-Object { "$($_.Item.Folder)/$($_.Item.Name)" }))
-$uploaded = @($files | Where-Object { -not $failedSet.Contains("$($_.Folder)/$($_.Name)") })
+$uploaded = @($existing) + @($files | Where-Object { -not $failedSet.Contains("$($_.Folder)/$($_.Name)") })
 
 # ------------------------------------------------------------------ recycle
 
@@ -164,7 +203,7 @@ Write-Host "Done. About $inBin items from this run are now in the recycle bin." 
 Write-Host "  Files: $($uploaded.Count - $deleteFailed.Count) (upload failures: $($uploadFailed.Count), recycle failures: $($deleteFailed.Count))"
 Write-Host "  Folders: $($allFolders.Count), under $root"
 Write-Host "  Name conflicts: $($conflicts.Count) files in $conflictFolder, plus the folders"
-Write-Host "  'Recyclr seed $stamp', 'Area 1' and 'Sub 1', which now exist again."
+Write-Host "  '$rootName', 'Area 1' and 'Sub 1', which now exist again."
 Write-Host ''
 Write-Host 'In Recyclr:'
 Write-Host "  1. Load the site. The count should pass 5,000 and settle on the bin's true total"
