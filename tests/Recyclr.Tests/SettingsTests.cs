@@ -31,7 +31,7 @@ public sealed class SettingsTests : IDisposable
     public void Blank_settings_leave_the_files_alone()
     {
         var config = Files().With(new UserSettings { ClientId = " ", Tenant = "" });
-        Assert.Equal((Guid1, "organizations", "AllSites.Write"), (config.ClientId, config.Tenant, config.SharePointScopes.Single()));
+        Assert.Equal((Guid1, "organizations", "AllSites.FullControl"), (config.ClientId, config.Tenant, config.SharePointScopes.Single()));
     }
 
     [Fact]
@@ -134,7 +134,28 @@ public sealed class SettingsTests : IDisposable
 
         vm.UseWriteScope = true;
         vm.SaveCommand.Execute(null);
+        Assert.Equal("AllSites.Write", UserSettings.Load(SettingsPath).SharePointScope);
+
+        vm.UseFullControlScope = true; // the default
+        vm.SaveCommand.Execute(null);
         Assert.Null(UserSettings.Load(SettingsPath).SharePointScope);
+    }
+
+    [Fact]
+    public void FullControl_is_the_default_scope()
+    {
+        var vm = Vm();
+        Assert.Equal((true, false, false), (vm.UseFullControlScope, vm.UseManageScope, vm.UseWriteScope));
+    }
+
+    [Fact]
+    public void A_saved_scope_is_shown()
+    {
+        var saved = UserSettings.Load(SettingsPath);
+        saved.SharePointScope = "AllSites.Write";
+        saved.Save();
+        var vm = Vm();
+        Assert.Equal((false, false, true), (vm.UseFullControlScope, vm.UseManageScope, vm.UseWriteScope));
     }
 
     [Fact]

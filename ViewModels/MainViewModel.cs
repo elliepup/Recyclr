@@ -18,6 +18,45 @@ public sealed record PersonOption(Person? Person, string Label, int Count, bool 
     public string CountText => Count.ToString("N0");
 }
 
+/// <summary>A row in the recent-sites list.</summary>
+public sealed class RecentSiteRow(RecentSite recent)
+{
+    public RecentSite Recent { get; } = recent;
+    public SiteInfo Site => new(Recent.Url, Recent.Title);
+    public string Title => Recent.Title;
+    public string Url => Recent.Url;
+    /// <summary>The URL without "https://", which every site shares.</summary>
+    public string ShortUrl => Recent.Url.Replace("https://", "", StringComparison.OrdinalIgnoreCase);
+    public string Initial => Site.Initial;
+
+    /// <summary>"11,993 items · Today, 1:25 PM": how big the bin was, so a slow one is no surprise.</summary>
+    public string DetailText
+    {
+        get
+        {
+            var when = Recent.LastOpened == default ? null : Opened(Recent.LastOpened);
+            var count = Recent.ItemCount is { } n ? Format.Count(n, "item") : null;
+            return string.Join("  ·  ", new[] { count, when }.Where(s => s is not null));
+        }
+    }
+
+    private static string Opened(DateTime t) => (DateTime.Now.Date - t.Date).Days switch
+    {
+        0 => $"Today, {t:h:mm tt}",
+        1 => $"Yesterday, {t:h:mm tt}",
+        < 7 => $"{t:dddd}",
+        _ => $"{t:MMM d}",
+    };
+}
+
+/// <summary>A preset in the date filter, with how many items it would show.</summary>
+public sealed record DateOption(DateRange Range, string Label, int Count, bool IsCurrent)
+{
+    public string CountText => Count.ToString("N0");
+}
+
+public enum DateRange { Any, Today, Yesterday, Last7Days, Last30Days, Custom }
+
 public sealed class MainViewModel : ObservableObject
 {
     private const int BatchSize = 100;
@@ -72,6 +111,10 @@ public sealed class MainViewModel : ObservableObject
         OpenPersonPickerCommand = new RelayCommand(OpenPersonPicker, () => Phase == Phase.Ready);
         PickPersonCommand = new RelayCommand<PersonOption>(PickPerson);
         SubmitPersonQueryCommand = new RelayCommand(() => { if (PersonResults.FirstOrDefault() is { } p) PickPerson(p); });
+        OpenDatePickerCommand = new RelayCommand(OpenDatePicker, () => Phase == Phase.Ready);
+        PickDateCommand = new RelayCommand<DateOption>(o => { IsDatePickerOpen = false; SetDateFilter(o?.Range ?? DateRange.Any); ApplyFilter(); });
+        ApplyCustomDatesCommand = new RelayCommand(() => { IsDatePickerOpen = false; SetDateFilter(DateRange.Custom); ApplyFilter(); },
+                                                   () => CanApplyCustomDates);
         ExportRunCommand = new RelayCommand<RestoreRun>(r => _ = ExportRunAsync(r));
         ExportCommand = new RelayCommand(() => _ = ExportAsync(), () => Phase == Phase.Ready && FilteredCount > 0 && !IsRestoring);
         RefreshCommand = new RelayCommand(() => _ = LoadAsync(), () => CurrentSite is not null && !IsRestoring && Phase != Phase.Loading);
@@ -79,6 +122,14 @@ public sealed class MainViewModel : ObservableObject
         SignOutCommand = new RelayCommand(() => _ = SignOutAsync(), () => IsSignedIn && !IsRestoring);
         OpenSitePickerCommand = new RelayCommand(OpenSitePicker, () => IsSignedIn && !IsRestoring);
         PickSiteCommand = new RelayCommand<SiteInfo>(s => _ = PickSiteAsync(s));
+        OpenRecentSiteCommand = new RelayCommand<RecentSiteRow>(r => _ = PickSiteAsync(r.Site), _ => !IsRestoring);
+        ForgetRecentSiteCommand = new RelayCommand<RecentSiteRow>(r =>
+        {
+            _state.Forget(r.Url);
+            _state.Save();
+            RebuildRecentSites();
+            if (_siteQuery.Trim().Length == 0 && _followedSites is { } followed) ShowSiteResults(WithoutRecent(followed));
+        });
         SubmitSiteQueryCommand = new RelayCommand(() => { if (SiteResults.FirstOrDefault() is { } s) _ = PickSiteAsync(s); });
     }
 
@@ -121,6 +172,8 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand StatusActionCommand { get; }
     public RelayCommand SignOutCommand { get; }
     public RelayCommand OpenSitePickerCommand { get; }
+    public RelayCommand<RecentSiteRow> OpenRecentSiteCommand { get; }
+    public RelayCommand<RecentSiteRow> ForgetRecentSiteCommand { get; }
     public RelayCommand<SiteInfo> PickSiteCommand { get; }
     public RelayCommand SubmitSiteQueryCommand { get; }
 
@@ -134,6 +187,8 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!Set(ref _phase, value)) return;
             OnPropertyChanged(nameof(ShowStatus));
+            OnPropertyChanged(nameof(IsSiteChooserVisible));
+            OnPropertyChanged(nameof(PageTitle));
             OnPropertyChanged(nameof(IsLoading));
             OnPropertyChanged(nameof(IsEmpty));
             OnPropertyChanged(nameof(ShowList));
@@ -178,6 +233,7 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>A setup problem gets an explanation and a way to Settings; anything else a retry.</summary>
     private void ShowError(string title, Exception ex)
     {
+        Log.Error(title, ex);
         if (SetupErrors.Explain(ex) is { } explanation)
         {
             SetStatus(Phase.Error, "Recyclr isn't set up correctly", explanation, "Check connection settings");
@@ -220,6 +276,7 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!Set(ref _account, value)) return;
             OnPropertyChanged(nameof(IsSignedIn));
+            OnPropertyChanged(nameof(IsSiteChooserVisible));
             OnPropertyChanged(nameof(AccountName));
             OnPropertyChanged(nameof(AccountInitials));
             OnPropertyChanged(nameof(AccountDetail));
@@ -255,6 +312,7 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             Account = await _service.SignInAsync(interactive: false, CancellationToken.None);
+            if (Account is not null) Log.Info("Signed in (cached account)");
         }
         catch (Exception ex)
         {
@@ -271,6 +329,7 @@ public sealed class MainViewModel : ObservableObject
         {
             SetStatus(Phase.Starting, "Signing in…", "Finish signing in in the window that opened.");
             Account = await _service.SignInAsync(interactive: true, CancellationToken.None);
+            if (Account is not null) Log.Info("Signed in");
         }
         catch (Exception ex)
         {
@@ -285,25 +344,59 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task AfterSignInAsync()
     {
-        // Demo mode opens straight onto a sample site.
-        if (IsDemo && _state.LastSiteUrl is null &&
-            (await _service.FindSitesAsync("", CancellationToken.None)).FirstOrDefault() is { } first)
-        {
-            _state.LastSiteUrl = first.Url;
-            _state.LastSiteTitle = first.Title;
-        }
-
-        if (_state.LastSiteUrl is { } url)
+        RebuildRecentSites();
+        // A large bin can take a minute to load, so start on the site chooser rather than
+        // loading whatever was open last, unless the user asked for that.
+        if (_state.ReopenLastSite && _state.LastSiteUrl is { } url)
         {
             CurrentSite = new SiteInfo(url, _state.LastSiteTitle ?? url);
             await LoadAsync();
         }
-        else
+        else ShowSiteChooser();
+    }
+
+    // ---------------------------------------------------------------- site chooser
+
+    /// <summary>The start screen: recent sites, and the sites you follow or search for.</summary>
+    public bool IsSiteChooserVisible => IsSignedIn && Phase == Phase.NoSite;
+
+    private void ShowSiteChooser()
+    {
+        SetStatus(Phase.NoSite, "Choose a site", "Pick the SharePoint site whose recycle bin you want to work with.", "Choose a site");
+        _siteQuery = "";
+        OnPropertyChanged(nameof(SiteQuery));
+        _ = SearchSitesAsync();
+    }
+
+    public ObservableCollection<RecentSiteRow> RecentSites { get; } = [];
+    public bool HasRecentSites => RecentSites.Count > 0;
+    /// <summary>Recent sites head the list until a search is typed.</summary>
+    public bool ShowRecentSitesInList => HasRecentSites && _siteQuery.Trim().Length == 0;
+    public string SiteListHeading => _siteQuery.Trim().Length == 0 ? "Sites you follow" : "Search results";
+
+    private void RebuildRecentSites()
+    {
+        RecentSites.Clear();
+        foreach (var r in _state.RecentSites) RecentSites.Add(new RecentSiteRow(r));
+        OnPropertyChanged(nameof(HasRecentSites));
+        OnPropertyChanged(nameof(ShowRecentSitesInList));
+        OnPropertyChanged(nameof(ShowSiteChooserEmpty));
+    }
+
+    public bool ReopenLastSite
+    {
+        get => _state.ReopenLastSite;
+        set
         {
-            SetStatus(Phase.NoSite, "Choose a site", "Pick the SharePoint site whose recycle bin you want to work with.", "Choose a site");
-            OpenSitePicker();
+            if (_state.ReopenLastSite == value) return;
+            _state.ReopenLastSite = value;
+            _state.Save();
+            OnPropertyChanged();
         }
     }
+
+    /// <summary>Opens a site and waits for its bin to load. For the debug snapshot and tests.</summary>
+    internal Task OpenSiteAsync(SiteInfo site) => PickSiteAsync(site);
 
     private async Task SignOutAsync()
     {
@@ -352,6 +445,10 @@ public sealed class MainViewModel : ObservableObject
         set
         {
             if (!Set(ref _siteQuery, value)) return;
+            OnPropertyChanged(nameof(ShowRecentSitesInList));
+            OnPropertyChanged(nameof(SiteListHeading));
+            OnPropertyChanged(nameof(HasSiteResults));
+            OnPropertyChanged(nameof(ShowSiteChooserEmpty));
             _siteSearchTimer.Stop();
             _siteSearchTimer.Start();
         }
@@ -360,7 +457,16 @@ public sealed class MainViewModel : ObservableObject
     public ObservableCollection<SiteInfo> SiteResults { get; } = [];
 
     private bool _isSearchingSites;
-    public bool IsSearchingSites { get => _isSearchingSites; private set => Set(ref _isSearchingSites, value); }
+    public bool IsSearchingSites
+    {
+        get => _isSearchingSites;
+        private set
+        {
+            if (!Set(ref _isSearchingSites, value)) return;
+            OnPropertyChanged(nameof(ShowSearchingText));
+            OnPropertyChanged(nameof(ShowSiteChooserEmpty));
+        }
+    }
 
     private string? _siteSearchMessage;
     public string? SiteSearchMessage
@@ -379,43 +485,82 @@ public sealed class MainViewModel : ObservableObject
         _ = SearchSitesAsync();
     }
 
+    // Followed sites, fetched once per session: reopening the picker shows them at once.
+    private IReadOnlyList<SiteInfo>? _followedSites;
+
     private async Task SearchSitesAsync()
     {
         _siteSearchCts?.Cancel();
         var cts = _siteSearchCts = new CancellationTokenSource();
         var query = _siteQuery.Trim();
-
-        SiteResults.Clear();
         SiteSearchMessage = null;
 
         // A pasted URL goes straight to that site.
         if (query.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
-            SiteResults.Add(new SiteInfo(query.TrimEnd('/'), $"Open {query}", IsUnresolved: true));
+            IsSearchingSites = false;
+            ShowSiteResults([new SiteInfo(query.TrimEnd('/'), $"Open {query}", IsUnresolved: true)]);
             return;
         }
 
+        if (query.Length == 0 && _followedSites is { } cached)
+        {
+            IsSearchingSites = false;
+            ShowSiteResults(WithoutRecent(cached));
+            return;
+        }
+
+        // The old results stay (dimmed) until the new ones arrive, so the list doesn't flash empty.
         IsSearchingSites = true;
         try
         {
             var sites = await _service.FindSitesAsync(query, cts.Token);
             if (cts.IsCancellationRequested) return;
-            foreach (var s in sites) SiteResults.Add(s);
-            if (sites.Count == 0)
-                SiteSearchMessage = query.Length == 0
-                    ? "You aren't following any sites. Search by name, or paste a site URL."
-                    : "No sites match. Try another name, or paste the site URL.";
+            if (query.Length == 0)
+            {
+                _followedSites = sites;
+                sites = WithoutRecent(sites);
+            }
+            ShowSiteResults(sites);
+            if (sites.Count == 0 && query.Length > 0)
+                SiteSearchMessage = "No sites match. Try another part of the name, or paste the site's URL.";
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (!cts.IsCancellationRequested) SiteSearchMessage = ex.Message;
+            if (cts.IsCancellationRequested) return;
+            ShowSiteResults([]);
+            // Not following anything is normal; failing to list followed sites isn't worth an error.
+            if (query.Length > 0) SiteSearchMessage = ex.Message;
+            else Log.Warn($"Couldn't list followed sites: {Log.Describe(ex)}");
         }
         finally
         {
             if (_siteSearchCts == cts) IsSearchingSites = false;
         }
     }
+
+    /// <summary>Recent sites have their own list; don't repeat them among the followed ones.</summary>
+    private IReadOnlyList<SiteInfo> WithoutRecent(IReadOnlyList<SiteInfo> sites) =>
+        [.. sites.Where(s => !_state.RecentSites.Any(r => string.Equals(r.Url, s.Url, StringComparison.OrdinalIgnoreCase)))];
+
+    private void ShowSiteResults(IReadOnlyList<SiteInfo> sites)
+    {
+        SiteResults.Clear();
+        foreach (var s in sites) SiteResults.Add(s);
+        OnPropertyChanged(nameof(HasSiteResults));
+        OnPropertyChanged(nameof(ShowSearchingText));
+        OnPropertyChanged(nameof(ShowSiteChooserEmpty));
+    }
+
+    /// <summary>The second list has something to show: followed sites, results, or a "no match".</summary>
+    public bool HasSiteResults => SiteResults.Count > 0 || _siteQuery.Trim().Length > 0;
+
+    /// <summary>"Searching…" only when there is nothing else to look at yet.</summary>
+    public bool ShowSearchingText => IsSearchingSites && SiteResults.Count == 0 && _siteQuery.Trim().Length > 0;
+
+    /// <summary>A first run: no recent sites, nothing followed, no search typed.</summary>
+    public bool ShowSiteChooserEmpty => !IsSearchingSites && SiteResults.Count == 0 && !HasRecentSites && _siteQuery.Trim().Length == 0;
 
     private async Task PickSiteAsync(SiteInfo site)
     {
@@ -436,9 +581,9 @@ public sealed class MainViewModel : ObservableObject
 
         IsSitePickerOpen = false;
         CurrentSite = site;
-        _state.LastSiteUrl = site.Url;
-        _state.LastSiteTitle = site.Title;
+        _state.Remember(site, DateTime.Now);
         _state.Save();
+        RebuildRecentSites();
         await LoadAsync();
     }
 
@@ -454,9 +599,15 @@ public sealed class MainViewModel : ObservableObject
         SetStatus(Phase.Loading, "Loading recycle bin…", $"Reading {site.Title}");
         try
         {
-            var progress = new Progress<int>(n => { if (!cts.IsCancellationRequested) StatusDetail = $"{n:N0} items so far"; });
+            var progress = new Progress<int>(n => { if (!cts.IsCancellationRequested) StatusDetail = $"{Format.Count(n, "item")} so far"; });
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             var snapshot = await _service.LoadAsync(site, progress, cts.Token);
             if (cts.IsCancellationRequested) return;
+            Log.Info($"Loaded {Format.Count(snapshot.Items.Count, "item")} from {site.Url} in {timer.Elapsed.TotalSeconds:0.0}s" +
+                     $"{(snapshot.IsSiteAdmin ? " (site admin)" : "")}");
+            _state.RecordItemCount(site.Url, snapshot.Items.Count);
+            _state.Save();
+            RebuildRecentSites();
 
             _isSiteAdmin = snapshot.IsSiteAdmin;
             OnPropertyChanged(nameof(AccountDetail));
@@ -483,7 +634,34 @@ public sealed class MainViewModel : ObservableObject
     {
         var view = new CollectionViewSource { Source = items }.View;
         view.Filter = o => Matches((RecycleItem)o);
+        if (view is ListCollectionView list) list.CustomSort = _sort;
         return view;
+    }
+
+    // ---------------------------------------------------------------- sorting
+
+    private ItemSort _sort = new(SortColumn.Deleted, descending: true);
+
+    public SortColumn SortBy => _sort.Column;
+    /// <summary>The sorted column's name, for the headers' triggers.</summary>
+    public string SortKey => _sort.Column.ToString();
+    public bool SortDescending => _sort.Descending;
+
+    /// <summary>A header click: the same column flips direction, another starts at its natural direction.</summary>
+    public RelayCommand<string> SortCommand => _sortCommand ??= new RelayCommand<string>(name =>
+    {
+        if (!Enum.TryParse<SortColumn>(name, out var column)) return;
+        SetSort(column, column == _sort.Column ? !_sort.Descending : ItemSort.DescendingByDefault(column));
+    });
+    private RelayCommand<string>? _sortCommand;
+
+    private void SetSort(SortColumn column, bool descending)
+    {
+        _sort = new ItemSort(column, descending);
+        if (View is ListCollectionView list) list.CustomSort = _sort;
+        OnPropertyChanged(nameof(SortBy));
+        OnPropertyChanged(nameof(SortKey));
+        OnPropertyChanged(nameof(SortDescending));
     }
 
     /// <summary>Swaps the whole list at once; adding 10k items one by one would refilter 10k times.</summary>
@@ -557,7 +735,7 @@ public sealed class MainViewModel : ObservableObject
             var minutes = (e.End - e.Start).TotalMinutes;
             var span = minutes < 1 ? "in under a minute" : $"in {Math.Ceiling(minutes):0} minutes";
             var more = _events.Count > 1 ? $" {_events.Count - 1:N0} more on the Deletion events page." : "";
-            return $"{e.Items.Count:N0} items were deleted from {e.FolderName} {span} by {e.Person.Name}, {When(e.Start)}.{more}";
+            return $"{Format.Count(e.Items.Count, "item")} were deleted from {e.FolderName} {span} by {e.Person.Name}, {When(e.Start)}.{more}";
         }
     }
 
@@ -565,7 +743,7 @@ public sealed class MainViewModel : ObservableObject
 
     /// <summary>What the Deletion events page says counts as an event, from the detector settings.</summary>
     public string EventsNote =>
-        $"Bursts of at least {_detector.MinItems:N0} items deleted by one person, no more than " +
+        $"Bursts of at least {Format.Count(_detector.MinItems, "item")} deleted by one person, no more than " +
         $"{_detector.MaxGapMinutes} minute{(_detector.MaxGapMinutes == 1 ? "" : "s")} apart, in the last {_detector.LookbackDays} days. " +
         "The recycle bin doesn't record why items were deleted, so check before restoring.";
 
@@ -606,6 +784,7 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SearchText));
         SetStage(0);
         SetPersonFilter(null);
+        SetDateFilter(DateRange.Any);
         EventOnly = true;
         _eventDismissed = true;
         RaiseEventChanged();
@@ -623,7 +802,7 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             await CsvExporter.WriteAsync(path, site.Url, [.. e.Items.OrderByDescending(i => i.DeletedAt)]);
-            ShowNotice($"Exported {e.Items.Count:N0} items", System.IO.Path.GetFileName(path), isError: false);
+            ShowNotice($"Exported {Format.Count(e.Items.Count, "item")}", System.IO.Path.GetFileName(path), isError: false);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {
@@ -663,7 +842,106 @@ public sealed class MainViewModel : ObservableObject
         SetStage(0);
         EventOnly = false;
         SetPersonFilter(null);
+        SetDateFilter(DateRange.Any);
         ApplyFilter();
+    }
+
+    // ---------------------------------------------------------------- date filter
+
+    public RelayCommand OpenDatePickerCommand { get; }
+    public RelayCommand<DateOption> PickDateCommand { get; }
+    public RelayCommand ApplyCustomDatesCommand { get; }
+
+    private DateRange _dateRange = DateRange.Any;
+    // Deleted at or after _dateStart and before _dateEnd; fixed when the filter is chosen.
+    private DateTime _dateStart = DateTime.MinValue, _dateEnd = DateTime.MaxValue;
+
+    public bool HasDateFilter => _dateRange != DateRange.Any;
+
+    public string DateFilterText => _dateRange switch
+    {
+        DateRange.Custom => (_customFrom, _customTo) switch
+        {
+            ({ } f, { } t) when f.Date == t.Date => $"{f:MMM d}",
+            ({ } f, { } t) => $"{f:MMM d} – {t:MMM d}",
+            ({ } f, null) => $"Since {f:MMM d}",
+            (null, { } t) => $"Up to {t:MMM d}",
+            _ => "Any time",
+        },
+        _ => Label(_dateRange),
+    };
+
+    private static string Label(DateRange range) => range switch
+    {
+        DateRange.Today => "Today",
+        DateRange.Yesterday => "Yesterday",
+        DateRange.Last7Days => "Last 7 days",
+        DateRange.Last30Days => "Last 30 days",
+        DateRange.Custom => "Custom",
+        _ => "Any time",
+    };
+
+    /// <summary>Start (inclusive) and end (exclusive) of a range, in whole local days.</summary>
+    private (DateTime Start, DateTime End) Bounds(DateRange range)
+    {
+        var today = Format.Now.Date;
+        return range switch
+        {
+            DateRange.Today => (today, today.AddDays(1)),
+            DateRange.Yesterday => (today.AddDays(-1), today),
+            DateRange.Last7Days => (today.AddDays(-6), DateTime.MaxValue),
+            DateRange.Last30Days => (today.AddDays(-29), DateTime.MaxValue),
+            DateRange.Custom => (_customFrom?.Date ?? DateTime.MinValue, _customTo?.Date.AddDays(1) ?? DateTime.MaxValue),
+            _ => (DateTime.MinValue, DateTime.MaxValue),
+        };
+    }
+
+    private void SetDateFilter(DateRange range)
+    {
+        _dateRange = range;
+        (_dateStart, _dateEnd) = Bounds(range);
+        OnPropertyChanged(nameof(HasDateFilter));
+        OnPropertyChanged(nameof(DateFilterText));
+    }
+
+    private bool _isDatePickerOpen;
+    public bool IsDatePickerOpen { get => _isDatePickerOpen; set => Set(ref _isDatePickerOpen, value); }
+
+    public ObservableCollection<DateOption> DateOptions { get; } = [];
+
+    private void OpenDatePicker()
+    {
+        DateOptions.Clear();
+        foreach (var range in new[] { DateRange.Any, DateRange.Today, DateRange.Yesterday, DateRange.Last7Days, DateRange.Last30Days })
+        {
+            var (start, end) = Bounds(range);
+            DateOptions.Add(new DateOption(range, Label(range), Items.Count(i => i.DeletedAt >= start && i.DeletedAt < end),
+                                           range == _dateRange));
+        }
+        IsDatePickerOpen = true;
+    }
+
+    private DateTime? _customFrom, _customTo;
+    public DateTime? CustomFrom
+    {
+        get => _customFrom;
+        set { if (Set(ref _customFrom, value)) OnCustomDatesChanged(); }
+    }
+    public DateTime? CustomTo
+    {
+        get => _customTo;
+        set { if (Set(ref _customTo, value)) OnCustomDatesChanged(); }
+    }
+
+    public string? CustomDatesError =>
+        _customFrom is { } f && _customTo is { } t && f.Date > t.Date ? "The start date is after the end date." : null;
+    public bool CanApplyCustomDates => (_customFrom is not null || _customTo is not null) && CustomDatesError is null;
+
+    private void OnCustomDatesChanged()
+    {
+        OnPropertyChanged(nameof(CustomDatesError));
+        OnPropertyChanged(nameof(CanApplyCustomDates));
+        System.Windows.Input.CommandManager.InvalidateRequerySuggested();
     }
 
     // ---------------------------------------------------------------- person filter
@@ -726,6 +1004,7 @@ public sealed class MainViewModel : ObservableObject
     {
         if (_eventOnly && !item.IsFromEvent) return false;
         if (_personFilter is not null && item.DeletedBy != _personFilter) return false;
+        if (item.DeletedAt < _dateStart || item.DeletedAt >= _dateEnd) return false;
         if (_stage != 0 && item.Stage != _stage) return false;
         if (string.IsNullOrWhiteSpace(_searchText)) return true;
         var q = _searchText.Trim();
@@ -743,6 +1022,7 @@ public sealed class MainViewModel : ObservableObject
     // ---------------------------------------------------------------- counts
 
     public int TotalCount => Items.Count;
+    public string TotalCountText => Format.Count(TotalCount, "item");
     public string TotalSizeText => Format.Bytes(Items.Sum(i => i.SizeBytes));
 
     private int _filteredCount;
@@ -754,13 +1034,14 @@ public sealed class MainViewModel : ObservableObject
     public string EmptyDetail => IsBinEmpty ? "Nothing has been deleted here in the last 93 days." : "Try another search, or clear the filters.";
 
     public string ResultSummary => Phase != Phase.Ready ? ""
-        : FilteredCount == TotalCount ? $"{TotalCount:N0} items"
-        : $"{FilteredCount:N0} of {TotalCount:N0} items";
+        : FilteredCount == TotalCount ? $"{Format.Count(TotalCount, "item")}"
+        : $"{FilteredCount:N0} of {Format.Count(TotalCount, "item")}";
 
     private void RefreshCounts()
     {
         FilteredCount = Items.Count(Matches);
         OnPropertyChanged(nameof(TotalCount));
+        OnPropertyChanged(nameof(TotalCountText));
         OnPropertyChanged(nameof(TotalSizeText));
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(IsBinEmpty));
@@ -787,6 +1068,7 @@ public sealed class MainViewModel : ObservableObject
         AppPage.Events => "Deletion events",
         AppPage.History => "Restore history",
         AppPage.Settings => "Settings",
+        _ when IsSiteChooserVisible => "Choose a site",
         _ => "Recycle bin",
     };
 
@@ -854,7 +1136,7 @@ public sealed class MainViewModel : ObservableObject
         {
             var items = await _history.LoadItemsAsync(run);
             await CsvExporter.WriteRunAsync(path, run, items);
-            ShowNotice($"Exported {items.Count:N0} items", System.IO.Path.GetFileName(path), isError: false);
+            ShowNotice($"Exported {Format.Count(items.Count, "item")}", System.IO.Path.GetFileName(path), isError: false);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
@@ -867,7 +1149,7 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>Set by the window: shows a save dialog for the suggested file name, returns the path or null.</summary>
     public Func<string, string?>? PickExportPath { get; set; }
 
-    /// <summary>Exports what the filters show (not just the selection), newest first, as on screen.</summary>
+    /// <summary>Exports what the filters show (not just the selection), in the order on screen.</summary>
     private async Task ExportAsync()
     {
         if (CurrentSite is not { } site || PickExportPath is null) return;
@@ -877,11 +1159,11 @@ public sealed class MainViewModel : ObservableObject
         suggested = string.Concat(suggested.Split(System.IO.Path.GetInvalidFileNameChars()));
         if (PickExportPath(suggested) is not { } path) return;
 
-        var items = Items.Where(Matches).ToList();
+        var items = View.Cast<RecycleItem>().ToList(); // filtered and sorted as on screen
         try
         {
             await CsvExporter.WriteAsync(path, site.Url, items);
-            ShowNotice($"Exported {items.Count:N0} items", System.IO.Path.GetFileName(path), isError: false);
+            ShowNotice($"Exported {Format.Count(items.Count, "item")}", System.IO.Path.GetFileName(path), isError: false);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {
@@ -1069,7 +1351,7 @@ public sealed class MainViewModel : ObservableObject
         IsRestoring = true;
         RestoreProgressText = $"0 of {queue.Count:N0}";
         RestoreProgress = 0;
-        RestoreTitle = keepBoth ? $"Restoring {queue.Count:N0} items, keeping both" : $"Restoring {queue.Count:N0} items";
+        RestoreTitle = keepBoth ? $"Restoring {Format.Count(queue.Count, "item")}, keeping both" : $"Restoring {Format.Count(queue.Count, "item")}";
         RestoreDetail = $"Batch 1 of {batches} · {(queue[0].IsFolder ? "folders first" : "files")}";
         ToastVisible = true;
 
@@ -1122,7 +1404,7 @@ public sealed class MainViewModel : ObservableObject
             var notRestored = failures.Select(f => f.Item).Concat(queue.Skip(processed)).ToList();
             SetSelection(notRestored, true);
             RestoreHadErrors = true;
-            RestoreTitle = $"Cancelled · restored {restored:N0} of {queue.Count:N0} items";
+            RestoreTitle = $"Cancelled · restored {restored:N0} of {Format.Count(queue.Count, "item")}";
             RestoreDetail = $"The other {notRestored.Count:N0} are still in the recycle bin and still selected. Restore again to carry on.";
             FinishRestore();
             return;
@@ -1140,7 +1422,7 @@ public sealed class MainViewModel : ObservableObject
 
         if (failures.Count == 0)
         {
-            RestoreTitle = $"Restored {restored:N0} items";
+            RestoreTitle = $"Restored {Format.Count(restored, "item")}";
             RestoreDetail = keepBoth
                 ? "They have their original names; the items already there were renamed with a number, like \"Report (1).docx\""
                 : "Everything is back in its original location";
@@ -1151,7 +1433,7 @@ public sealed class MainViewModel : ObservableObject
             // Leave what didn't restore selected, so retrying is one click.
             SetSelection(others.Select(f => f.Item), true);
             SetPendingConflicts(conflicts);
-            RestoreTitle = $"Restored {restored:N0} of {queue.Count:N0} items";
+            RestoreTitle = $"Restored {restored:N0} of {Format.Count(queue.Count, "item")}";
 
             var parts = new List<string>();
             if (stoppedBecause is not null)
@@ -1200,6 +1482,11 @@ public sealed class MainViewModel : ObservableObject
             Cancelled = cancelled,
             StoppedBecause = stoppedBecause,
         };
+        Log.Info($"Restore on {site.Url}{(keepBoth ? " (keep both)" : "")}: {run.Restored:N0} of {Format.Count(requested, "item")} restored, " +
+                 $"{run.Conflicts:N0} name conflicts, {run.Failed:N0} failed, {run.NotRestored:N0} not reached, " +
+                 $"{(run.Finished - run.Started).TotalSeconds:0}s" +
+                 (cancelled ? ", cancelled" : "") + (stoppedBecause is null ? "" : $", stopped: {stoppedBecause}") +
+                 (failures.FirstOrDefault(f => !f.IsNameConflict) is { } first ? $". First error: {first.Message}" : ""));
         try
         {
             await _history.SaveAsync(run, items);

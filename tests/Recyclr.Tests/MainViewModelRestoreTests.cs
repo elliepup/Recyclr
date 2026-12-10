@@ -25,7 +25,7 @@ public sealed class MainViewModelRestoreTests : IDisposable
     private async Task<(MainViewModel Vm, RestoreHistory History)> OpenAsync(FakeService service)
     {
         var history = new RestoreHistory(_historyRoot);
-        var vm = new MainViewModel(service, new AppState { LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, history);
+        var vm = new MainViewModel(service, new AppState { ReopenLastSite = true, LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, history);
         vm.Start();
         await vm.Initialization;
         Assert.Equal(Phase.Ready, vm.Phase);
@@ -181,7 +181,7 @@ public sealed class MainViewModelRestoreTests : IDisposable
         var settingsPath = Path.Combine(_historyRoot, "settings.json");
         var settings = new SettingsViewModel(UserSettings.Load(settingsPath), new AppConfig(), new AppConfig());
         var vm = new MainViewModel(new FakeService(TestData.Items(50)),
-            new AppState { LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, new RestoreHistory(_historyRoot), settings);
+            new AppState { ReopenLastSite = true, LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, new RestoreHistory(_historyRoot), settings);
         vm.Start();
         await vm.Initialization;
         Assert.False(vm.HasEvent);
@@ -211,7 +211,7 @@ public sealed class MainViewModelRestoreTests : IDisposable
         {
             SignInError = new Exception("AADSTS700016: Application with identifier 'x' was not found."),
         };
-        var vm = new MainViewModel(service, new AppState { LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
+        var vm = new MainViewModel(service, new AppState { ReopenLastSite = true, LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
         vm.Start();
         await vm.Initialization;
 
@@ -228,7 +228,7 @@ public sealed class MainViewModelRestoreTests : IDisposable
     public void Other_sign_in_errors_offer_a_retry() => Ui.Run(async () =>
     {
         var service = new FakeService(TestData.Items(1)) { SignInError = new Exception("The operation has timed out.") };
-        var vm = new MainViewModel(service, new AppState { LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
+        var vm = new MainViewModel(service, new AppState { ReopenLastSite = true, LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
         vm.Start();
         await vm.Initialization;
 
@@ -288,6 +288,243 @@ public sealed class MainViewModelRestoreTests : IDisposable
         Assert.Equal(["120 items from HR"], vm.DeletionEvents.Select(r => r.Title));
         Assert.False(vm.EventOnly);
         Assert.Equal(125, vm.TotalCount);
+    });
+
+    /// <summary>One item per day from Nov 1 to Dec 1 (the pinned "today"), at 9:00.</summary>
+    private static List<RecycleItem> OnePerDay() =>
+        Enumerable.Range(0, 31)
+            .Select(d => TestData.Item($"d{d}.txt", id: $"{d + 1}", at: new DateTime(2026, 11, 1, 9, 0, 0).AddDays(d)))
+            .ToList();
+
+    [Theory]
+    [InlineData(DateRange.Any, 31)]
+    [InlineData(DateRange.Today, 1)]
+    [InlineData(DateRange.Yesterday, 1)]
+    [InlineData(DateRange.Last7Days, 7)]
+    [InlineData(DateRange.Last30Days, 30)]
+    public void Date_presets_filter_by_whole_days(DateRange range, int expected) => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(OnePerDay()));
+        vm.OpenDatePickerCommand.Execute(null);
+        var option = vm.DateOptions.Single(o => o.Range == range);
+        Assert.Equal(expected, option.Count); // the count shown is what the filter gives
+
+        vm.PickDateCommand.Execute(option);
+
+        Assert.Equal(expected, vm.FilteredCount);
+        Assert.Equal(range != DateRange.Any, vm.HasDateFilter);
+    });
+
+    [Fact]
+    public void A_custom_range_includes_both_end_days() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(OnePerDay()));
+        vm.CustomFrom = new DateTime(2026, 11, 10);
+        vm.CustomTo = new DateTime(2026, 11, 12);
+        vm.ApplyCustomDatesCommand.Execute(null);
+
+        Assert.Equal(3, vm.FilteredCount);
+        Assert.Equal("Nov 10 – Nov 12", vm.DateFilterText);
+    });
+
+    [Fact]
+    public void A_custom_range_can_be_open_ended_but_not_backwards() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(OnePerDay()));
+        Assert.False(vm.CanApplyCustomDates);
+
+        vm.CustomFrom = new DateTime(2026, 11, 29);
+        Assert.True(vm.CanApplyCustomDates);
+        vm.ApplyCustomDatesCommand.Execute(null);
+        Assert.Equal(3, vm.FilteredCount);
+        Assert.Equal("Since Nov 29", vm.DateFilterText);
+
+        vm.CustomTo = new DateTime(2026, 11, 20);
+        Assert.False(vm.CanApplyCustomDates);
+        Assert.NotNull(vm.CustomDatesError);
+    });
+
+    [Fact]
+    public void The_date_filter_combines_with_others_and_clears_with_them() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(OnePerDay()));
+        vm.OpenDatePickerCommand.Execute(null);
+        vm.PickDateCommand.Execute(vm.DateOptions.Single(o => o.Range == DateRange.Last7Days));
+        vm.SearchText = "d30";
+        Assert.Equal(1, vm.FilteredCount);
+
+        vm.ClearFiltersCommand.Execute(null);
+
+        Assert.Equal(31, vm.FilteredCount);
+        Assert.False(vm.HasDateFilter);
+        Assert.Equal("Any time", vm.DateFilterText);
+    });
+
+    [Fact]
+    public void Header_clicks_sort_and_flip_direction() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(TestData.Items(12)));
+        Assert.Equal((SortColumn.Deleted, true), (vm.SortBy, vm.SortDescending));
+        Assert.Equal("File 12.txt", vm.View.Cast<RecycleItem>().First().Name);
+
+        vm.SortCommand.Execute("Name");
+        Assert.Equal((SortColumn.Name, false), (vm.SortBy, vm.SortDescending));
+        Assert.Equal(["File 1.txt", "File 2.txt"], vm.View.Cast<RecycleItem>().Take(2).Select(i => i.Name));
+
+        vm.SortCommand.Execute("Name");
+        Assert.True(vm.SortDescending);
+        Assert.Equal("File 12.txt", vm.View.Cast<RecycleItem>().First().Name);
+    });
+
+    [Fact]
+    public void The_sort_survives_a_refresh_and_export_follows_it() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(TestData.Items(3)));
+        vm.SortCommand.Execute("Name");
+        vm.RefreshCommand.Execute(null);
+        await Ui.WaitUntil(() => vm.Phase == Phase.Ready && vm.TotalCount == 3, "reload");
+
+        Assert.Equal(SortColumn.Name, vm.SortBy);
+        Assert.Equal(["File 1.txt", "File 2.txt", "File 3.txt"], vm.View.Cast<RecycleItem>().Select(i => i.Name));
+
+        var path = Path.Combine(_historyRoot, "export.csv");
+        Directory.CreateDirectory(_historyRoot);
+        vm.PickExportPath = _ => path;
+        vm.ExportCommand.Execute(null);
+        await Ui.WaitUntil(() => File.Exists(path) && new FileInfo(path).Length > 0, "export");
+        var names = File.ReadAllLines(path).Skip(1).Select(l => l.Split(',')[0].Trim('"')).ToArray();
+        Assert.Equal(["File 1.txt", "File 2.txt", "File 3.txt"], names);
+    });
+
+    // ------------------------------------------------------------------ site chooser
+
+    private static AppState WithRecent(params string[] urls)
+    {
+        var state = new AppState();
+        foreach (var url in urls.Reverse()) state.Remember(new SiteInfo(url, url.Split('/')[^1]), new DateTime(2026, 12, 1));
+        return state;
+    }
+
+    [Fact]
+    public void Start_shows_the_site_chooser_and_loads_nothing() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(3));
+        var vm = new MainViewModel(service, WithRecent(SiteUrl), new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+
+        Assert.True(vm.IsSiteChooserVisible);
+        Assert.Equal(0, service.Loads);
+        Assert.Equal([SiteUrl], vm.RecentSites.Select(r => r.Url));
+        Assert.Equal("Choose a site", vm.PageTitle);
+    });
+
+    [Fact]
+    public void Opening_a_site_moves_it_to_the_top_and_records_its_size() => Ui.Run(async () =>
+    {
+        const string other = "https://contoso.sharepoint.com/sites/other";
+        var state = WithRecent(other, SiteUrl);
+        var vm = new MainViewModel(new FakeService(TestData.Items(3)), state, new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+
+        await vm.OpenSiteAsync(new SiteInfo(SiteUrl, "Test"));
+
+        Assert.False(vm.IsSiteChooserVisible);
+        Assert.Equal([SiteUrl, other], vm.RecentSites.Select(r => r.Url));
+        Assert.Equal(3, state.RecentSites[0].ItemCount);
+        Assert.StartsWith("3 items  ·  Today", vm.RecentSites[0].DetailText);
+        Assert.Equal(SiteUrl, state.LastSiteUrl);
+    });
+
+    [Fact]
+    public void Recent_sites_are_capped_and_can_be_removed()
+    {
+        var state = new AppState();
+        for (int i = 0; i < 10; i++) state.Remember(new SiteInfo($"https://c/sites/s{i}", $"s{i}"), DateTime.Now);
+        Assert.Equal(AppState.MaxRecentSites, state.RecentSites.Count);
+        Assert.Equal("https://c/sites/s9", state.RecentSites[0].Url);
+
+        state.Forget("https://c/sites/s9");
+        Assert.Equal("https://c/sites/s8", state.LastSiteUrl);
+        Assert.DoesNotContain(state.RecentSites, r => r.Url.EndsWith("s9"));
+    }
+
+    [Fact]
+    public void Followed_sites_already_in_recent_arent_listed_twice() => Ui.Run(async () =>
+    {
+        var vm = new MainViewModel(new FakeService(TestData.Items(1)), WithRecent(SiteUrl), new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+        await Ui.WaitUntil(() => !vm.IsSearchingSites, "followed sites");
+
+        Assert.DoesNotContain(vm.SiteResults, s => s.Url == SiteUrl);
+        Assert.Contains(vm.SiteResults, s => s.Url != SiteUrl);
+        Assert.True(vm.ShowRecentSitesInList);
+
+        vm.SiteQuery = "test";
+        Assert.False(vm.ShowRecentSitesInList); // a search replaces the recent list
+    });
+
+    [Fact]
+    public void Followed_sites_are_fetched_once_and_reopening_the_picker_is_instant() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(1));
+        var vm = new MainViewModel(service, WithRecent(SiteUrl), new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+        await Ui.WaitUntil(() => !vm.IsSearchingSites, "followed sites");
+        await vm.OpenSiteAsync(new SiteInfo(SiteUrl, "Test"));
+
+        vm.OpenSitePickerCommand.Execute(null);
+
+        Assert.False(vm.IsSearchingSites);  // straight from the cache: no "Searching…"
+        Assert.Equal(["HR"], vm.SiteResults.Select(r => r.Title));
+        Assert.Equal(1, service.SiteSearches);
+    });
+
+    [Fact]
+    public void With_nothing_followed_the_followed_section_is_hidden() => Ui.Run(async () =>
+    {
+        var vm = new MainViewModel(new FakeService(TestData.Items(1)) { FollowsNothing = true }, WithRecent(SiteUrl),
+                                   new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+        await Ui.WaitUntil(() => !vm.IsSearchingSites, "followed sites");
+
+        Assert.False(vm.HasSiteResults);
+        Assert.False(vm.HasSiteSearchMessage);
+        Assert.False(vm.ShowSiteChooserEmpty); // there's a recent site to show
+    });
+
+    [Fact]
+    public void A_first_run_explains_how_to_find_a_site() => Ui.Run(async () =>
+    {
+        var vm = new MainViewModel(new FakeService(TestData.Items(1)) { FollowsNothing = true }, new AppState(),
+                                   new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+        await Ui.WaitUntil(() => !vm.IsSearchingSites, "followed sites");
+
+        Assert.True(vm.ShowSiteChooserEmpty);
+        vm.SiteQuery = "fin";
+        Assert.False(vm.ShowSiteChooserEmpty);
+        Assert.True(vm.HasSiteResults); // the section shows, for results or "no match"
+    });
+
+    [Fact]
+    public void Reopen_last_site_skips_the_chooser() => Ui.Run(async () =>
+    {
+        var state = WithRecent(SiteUrl);
+        state.ReopenLastSite = true;
+        var service = new FakeService(TestData.Items(2));
+        var vm = new MainViewModel(service, state, new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+
+        Assert.False(vm.IsSiteChooserVisible);
+        Assert.Equal(1, service.Loads);
+        Assert.Equal(2, vm.TotalCount);
     });
 
     [Fact]
@@ -355,12 +592,32 @@ internal sealed class FakeService(List<RecycleItem> bin) : IRecycleBinService
 
     public Task SignOutAsync() => Task.CompletedTask;
 
-    public Task<IReadOnlyList<SiteInfo>> FindSitesAsync(string query, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<SiteInfo>>([]);
+    public bool FollowsNothing { get; init; }
+    public int SiteSearches { get; private set; }
+
+    /// <summary>Two followed sites (the test site and one other), unless <see cref="FollowsNothing"/>.</summary>
+    public Task<IReadOnlyList<SiteInfo>> FindSitesAsync(string query, CancellationToken ct)
+    {
+        SiteSearches++;
+        return Task.FromResult<IReadOnlyList<SiteInfo>>(FollowsNothing
+            ? []
+            : [new("https://contoso.sharepoint.com/sites/test", "Test"), new("https://contoso.sharepoint.com/sites/hr", "HR")]);
+    }
 
     public Task<SiteInfo> ResolveSiteAsync(string url, CancellationToken ct) => Task.FromResult(new SiteInfo(url, "Test"));
 
+    public int Loads { get; private set; }
+
     public Task<RecycleBinSnapshot> LoadAsync(SiteInfo site, IProgress<int>? progress, CancellationToken ct) =>
+        LoadCounted();
+
+    private Task<RecycleBinSnapshot> LoadCounted()
+    {
+        Loads++;
+        return LoadCore();
+    }
+
+    private Task<RecycleBinSnapshot> LoadCore() =>
         Task.FromResult(new RecycleBinSnapshot(bin.ToList(), IsSiteAdmin: true));
 
     public async Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, bool keepBoth, CancellationToken ct)

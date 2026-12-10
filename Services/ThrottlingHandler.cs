@@ -16,7 +16,12 @@ public sealed class ThrottlingHandler(HttpMessageHandler inner) : DelegatingHand
         for (int attempt = 0; ; attempt++)
         {
             var response = await base.SendAsync(request, ct);
-            if ((int)response.StatusCode is not (429 or 503) || attempt >= MaxRetries) return response;
+            if ((int)response.StatusCode is not (429 or 503) || attempt >= MaxRetries)
+            {
+                if (!response.IsSuccessStatusCode)
+                    Log.Warn($"HTTP {(int)response.StatusCode} {request.Method} {Describe(request)}");
+                return response;
+            }
 
             var retryAfter = response.Headers.RetryAfter;
             var delay = retryAfter?.Delta
@@ -25,8 +30,20 @@ public sealed class ThrottlingHandler(HttpMessageHandler inner) : DelegatingHand
             if (delay < TimeSpan.FromSeconds(1)) delay = TimeSpan.FromSeconds(1);
             if (delay > MaxDelay) delay = MaxDelay;
 
+            Log.Warn($"Throttled (HTTP {(int)response.StatusCode}) on {request.Method} {Describe(request)}; " +
+                     $"waiting {delay.TotalSeconds:0}s, retry {attempt + 1} of {MaxRetries}");
             response.Dispose();
             await Task.Delay(delay, ct);
         }
+    }
+
+    /// <summary>Host and API path, without arguments (which can hold file names) or the query.</summary>
+    internal static string Describe(HttpRequestMessage request)
+    {
+        if (request.RequestUri is not { } uri) return "";
+        var path = uri.AbsolutePath;
+        var paren = path.IndexOf('(');
+        if (paren >= 0) path = path[..paren] + "(…)";
+        return uri.Host + path;
     }
 }

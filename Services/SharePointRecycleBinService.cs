@@ -105,44 +105,63 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
 
     public async Task<RecycleBinSnapshot> LoadAsync(SiteInfo site, IProgress<int>? progress, CancellationToken ct)
     {
-        var isAdmin = await IsSiteAdminAsync(site, ct);
-        var scope = isAdmin ? "site" : "web";
-        _scopeBySite[site.Url] = scope;
+        // Site collection admins read the site collection's bin: both stages, every subsite.
+        // Try it rather than asking: currentuser.IsSiteAdmin is false for admins who get the
+        // right through a Microsoft 365 group's owners, though SharePoint lets them in. Anyone
+        // else is refused, and reads the site's own bin (first stage only).
+        var scope = "site";
 
         var sitePath = new Uri(site.Url).AbsolutePath.TrimEnd('/');
         var items = new List<RecycleItem>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pagingInfo = "";
 
-        while (true)
+        // One stage at a time: asking for both at once (itemState=0) was seen to leave out
+        // second-stage items. The site's own bin has no second stage.
+        foreach (var stage in new[] { FirstStage, SecondStage })
         {
-            using var response = await SharePointSendAsync(site, HttpMethod.Get, PageUrl(scope, pagingInfo), null, ct);
-            if (!response.IsSuccessStatusCode) throw await ErrorFromAsync(response, ct);
-            var page = await response.Content.ReadFromJsonAsync<ODataPage<SpRecycleBinItem>>(Json, ct)
-                       ?? new ODataPage<SpRecycleBinItem>();
-
-            int added = 0;
-            foreach (var raw in page.Value)
+            if (stage == SecondStage && scope == "web") break;
+            var pagingInfo = "";
+            while (true)
             {
-                if (!seen.Add(raw.Id)) continue;
-                items.Add(Map(raw, sitePath));
-                added++;
-            }
-            progress?.Report(items.Count);
+                using var response = await SharePointSendAsync(site, HttpMethod.Get, PageUrl(scope, pagingInfo, stage), null, ct);
+                if (scope == "site" && stage == FirstStage && pagingInfo.Length == 0
+                    && response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
+                {
+                    Log.Info($"No access to the site collection recycle bin of {site.Url} with {string.Join(", ", _config.SharePointScopes)}; " +
+                             "reading the site's bin (first stage only). Site collection admins need AllSites.FullControl.");
+                    scope = "web";
+                    continue;
+                }
+                if (!response.IsSuccessStatusCode) throw await ErrorFromAsync(response, ct);
+                var page = await response.Content.ReadFromJsonAsync<ODataPage<SpRecycleBinItem>>(Json, ct)
+                           ?? new ODataPage<SpRecycleBinItem>();
 
-            // A short page is the last one; a page of only repeats means paging isn't advancing.
-            if (page.Value.Count < PageSize || added == 0) break;
-            pagingInfo = NextPagingInfo(page.Value[^1]);
+                int added = 0;
+                foreach (var raw in page.Value)
+                {
+                    if (!seen.Add(raw.Id)) continue;
+                    items.Add(Map(raw, sitePath, stage));
+                    added++;
+                }
+                progress?.Report(items.Count);
+
+                // A short page is the last one; a page of only repeats means paging isn't advancing.
+                if (page.Value.Count < PageSize || added == 0) break;
+                pagingInfo = NextPagingInfo(page.Value[^1]);
+            }
         }
 
+        _scopeBySite[site.Url] = scope;
         items.Sort((a, b) => b.DeletedAt.CompareTo(a.DeletedAt));
-        return new RecycleBinSnapshot(items, isAdmin);
+        return new RecycleBinSnapshot(items, IsSiteAdmin: scope == "site");
     }
 
-    // orderBy=0 (default), itemState=0 (both stages). pagingInfo is built from the previous
-    // page's last item, the same format PnP PowerShell uses; empty for the first page.
-    internal static string PageUrl(string scope, string pagingInfo) =>
-        $"_api/{scope}/GetRecycleBinItems(rowLimit={PageSize},isAscending=false,orderBy=0,itemState=0,pagingInfo=@p)" +
+    internal const int FirstStage = 1, SecondStage = 2;
+
+    // orderBy=0 (default); itemState 1 = first stage, 2 = second stage. pagingInfo is built from
+    // the previous page's last item, the same format PnP PowerShell uses; empty for the first page.
+    internal static string PageUrl(string scope, string pagingInfo, int itemState) =>
+        $"_api/{scope}/GetRecycleBinItems(rowLimit={PageSize},isAscending=false,orderBy=0,itemState={itemState},pagingInfo=@p)" +
         $"?@p={Uri.EscapeDataString(ODataString(pagingInfo))}";
 
     internal static string NextPagingInfo(SpRecycleBinItem last) =>
@@ -203,15 +222,8 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
         return response.StatusCode != HttpStatusCode.NotFound;
     }
 
-    private async Task<bool> IsSiteAdminAsync(SiteInfo site, CancellationToken ct)
-    {
-        using var response = await SharePointSendAsync(site, HttpMethod.Get, "_api/web/currentuser?$select=IsSiteAdmin", null, ct);
-        if (!response.IsSuccessStatusCode) throw await ErrorFromAsync(response, ct);
-        var user = await response.Content.ReadFromJsonAsync<SpUser>(Json, ct);
-        return user?.IsSiteAdmin ?? false;
-    }
-
-    internal static RecycleItem Map(SpRecycleBinItem raw, string sitePath)
+    /// <param name="stage">The stage that was asked for; when not given, the item's own ItemState.</param>
+    internal static RecycleItem Map(SpRecycleBinItem raw, string sitePath, int? stage = null)
     {
         // DirName is server-relative without a leading slash: "sites/finance/Shared Documents/Q4".
         var dir = "/" + (raw.DirName ?? "").Trim('/');
@@ -242,7 +254,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
             Kind = kind,
             IsFolder = isFolder,
             SizeBytes = isFolder ? 0 : raw.Size,
-            Stage = raw.ItemState == 2 ? 2 : 1,
+            Stage = stage ?? (raw.ItemState == SecondStage ? SecondStage : FirstStage),
         };
     }
 
@@ -321,11 +333,6 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
     {
         public string? WebUrl { get; set; }
         public string? DisplayName { get; set; }
-    }
-
-    private sealed class SpUser
-    {
-        public bool IsSiteAdmin { get; set; }
     }
 
     internal sealed class SpRecycleBinItem

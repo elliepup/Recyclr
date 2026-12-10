@@ -23,8 +23,24 @@ internal static class DebugSnapshot
         {
             var vm = (MainViewModel)window.DataContext;
             await vm.Initialization;
+
+            // Start screen: pick a site (the sample Finance site) before anything loads.
+            if (vm.IsSiteChooserVisible)
+            {
+                await Task.Delay(600);
+                Save(window, Path.Combine(dir, "0-site-chooser.png"));
+                var finance = vm.RecentSites.Select(r => r.Site).Concat(vm.SiteResults).First(s => s.Title == "Finance");
+                await vm.OpenSiteAsync(finance);
+            }
             await Task.Delay(500);
             Save(window, Path.Combine(dir, "1-idle.png"));
+
+            // The sidebar site switcher: recent sites, then followed ones, with no "Searching…" flash.
+            vm.OpenSitePickerCommand.Execute(null);
+            await Task.Delay(400);
+            var sitePopup = (System.Windows.Controls.Primitives.Popup)window.FindName("SitePopup");
+            SaveElement((FrameworkElement)sitePopup.Child, Path.Combine(dir, "1a-site-switcher.png"));
+            vm.IsSitePickerOpen = false;
 
             vm.PickExportPath = _ => Path.Combine(dir, "export.csv");
             vm.ExportCommand.Execute(null);
@@ -39,6 +55,30 @@ internal static class DebugSnapshot
             vm.PickPersonCommand.Execute(vm.PersonResults[2]);
             await Task.Delay(400);
             Save(window, Path.Combine(dir, "1d-person-filtered.png"));
+            vm.ClearFiltersCommand.Execute(null);
+            await Task.Delay(300);
+
+            // Sorting: by name (A to Z), then by size twice (largest first, then smallest), then back.
+            vm.SortCommand.Execute("Name");
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "1i-sort-name.png"));
+            vm.SortCommand.Execute("Size");
+            vm.SortCommand.Execute("Size");
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "1j-sort-size-asc.png"));
+            vm.SortCommand.Execute("Deleted");
+            await Task.Delay(300);
+
+            // Date filter: the presets popup, then a custom range applied.
+            vm.OpenDatePickerCommand.Execute(null);
+            vm.CustomFrom = new DateTime(2026, 11, 28);
+            vm.CustomTo = new DateTime(2026, 11, 30);
+            await Task.Delay(400);
+            var datePopup = (System.Windows.Controls.Primitives.Popup)window.FindName("DatePopup");
+            SaveElement((FrameworkElement)datePopup.Child, Path.Combine(dir, "1g-date-picker.png"));
+            vm.ApplyCustomDatesCommand.Execute(null);
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "1h-date-filtered.png"));
             vm.ClearFiltersCommand.Execute(null);
             await Task.Delay(300);
 

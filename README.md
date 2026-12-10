@@ -24,7 +24,9 @@ To run against a real tenant:
    - `http://localhost` (fallback when the broker is unavailable)
 3. **API permissions** (all *Delegated*), then *Grant admin consent*:
    - Microsoft Graph: `User.Read`, `Sites.Read.All`
-   - SharePoint: `AllSites.Write`
+   - SharePoint: `AllSites.FullControl`. SharePoint caps the app at this permission as well as the user's
+     own rights; with `AllSites.Write` or `.Manage`, site collection admins get only the site's own bin
+     (first stage), not the site collection bin or second stage. *Settings* can switch to Write or Manage.
 4. Enter the client and tenant IDs on the setup screen (or later in *Settings*;
    they're saved in `%LOCALAPPDATA%\Recyclr\settings.json` and changes reconnect
    without a restart). For development you can instead create
@@ -60,14 +62,17 @@ items for testing at scale.
 
 ## Verified against a live tenant
 
-- Sign-in, loading a site's bin and restoring, as a site collection admin with `AllSites.Write`.
+- Sign-in, loading a site's bin and restoring with `AllSites.Write`. With Write, the site collection bin
+  (`_api/site/...`) is refused (403) even for an admin who can read it in a browser.
 - Name conflicts: `RestoreByIds` fails with "already exists"; with `bRenameExistingItems: true` it restores
   the item under its own name and renames the one already there to `Name (1).ext`.
+- Paging past 5,000 items: `GetRecycleBinItems` over REST with an `@p` alias for `pagingInfo`, empty on the
+  first page, then `id=…&title=…` (the format PnP PowerShell uses over CSOM). 6,093 items loaded in about 21 s.
 
 ## Not yet verified against a live tenant
 
-- Paging past 5,000 items: `GetRecycleBinItems` over REST with an `@p` alias for `pagingInfo`, empty on the
-  first page, then `id=…&title=…` (the format PnP PowerShell uses over CSOM).
+- Second-stage items and the site collection bin with `AllSites.FullControl`. The app tries the site
+  collection bin and falls back to the site's bin on a 403.
 - Restoring as an ordinary site member (IT, the main users, are always admins).
 
 ## Layout

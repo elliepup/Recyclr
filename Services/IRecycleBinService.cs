@@ -7,6 +7,8 @@ public sealed record SiteInfo(string Url, string Title, bool IsUnresolved = fals
 {
     public string Host => new Uri(Url).Host;
     public string Initial => string.IsNullOrEmpty(Title) ? "?" : Title[..1].ToUpperInvariant();
+    /// <summary>The URL without "https://", which every site shares.</summary>
+    public string ShortUrl => Url.Replace("https://", "", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record AccountInfo(string Name, string Username);
