@@ -63,11 +63,13 @@ items for testing at scale.
 - Sign-in, loading a site's bin and restoring, as a site collection admin with `AllSites.Write`.
 - Name conflicts: `RestoreByIds` fails with "already exists"; with `bRenameExistingItems: true` it restores
   the item under its own name and renames the one already there to `Name (1).ext`.
+- Paging past 5,000 items: `GetRecycleBinItems` over REST with an `@p` alias for `pagingInfo`, empty on the
+  first page, then `id=…&title=…` (the format PnP PowerShell uses over CSOM). 6,093 items loaded in about 21 s.
 
 ## Not yet verified against a live tenant
 
-- Paging past 5,000 items: `GetRecycleBinItems` over REST with an `@p` alias for `pagingInfo`, empty on the
-  first page, then `id=…&title=…` (the format PnP PowerShell uses over CSOM).
+- Second-stage items for admins who are owners of a Microsoft 365 group site. `currentuser.IsSiteAdmin` is
+  false for them, so the app now tries the site collection bin and falls back on a 403.
 - Restoring as an ordinary site member (IT, the main users, are always admins).
 
 ## Layout
