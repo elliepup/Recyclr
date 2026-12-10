@@ -34,11 +34,15 @@ public sealed class MainViewModel : ObservableObject
     private int _selectedCount;
     private long _selectedBytes;
 
-    public MainViewModel(IRecycleBinService service, AppState state, RestoreHistory? history = null)
+    public MainViewModel(IRecycleBinService service, AppState state, RestoreHistory? history = null, SettingsViewModel? settings = null)
     {
         _service = service;
         _state = state;
         _history = history ?? new RestoreHistory(service.IsDemo);
+        Settings = settings ?? new SettingsViewModel(new UserSettings(), new AppConfig(), new AppConfig());
+        _detector = Settings.Detector;
+        Settings.CanRestart = () => !IsRestoring;
+        Settings.DetectorChanged += options => { _detector = options; DetectEvent(); };
 
         _items = [];
         _view = CreateView(_items);
@@ -292,7 +296,7 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(SiteTitle));
             OnPropertyChanged(nameof(SiteHost));
             OnPropertyChanged(nameof(SiteInitial));
-            if (_isHistoryPage) ReloadHistory();
+            if (IsHistoryPage) ReloadHistory();
         }
     }
 
@@ -456,13 +460,8 @@ public sealed class MainViewModel : ObservableObject
         if (_personFilter is not null && _items.Count > 0 && !_items.Any(i => i.DeletedBy == _personFilter)) SetPersonFilter(null);
         View = CreateView(_items);
 
-        _event = DeletionEventDetector.Detect(_items, Format.Now);
-        foreach (var i in _items) i.IsFromEvent = false;
-        if (_event is not null) foreach (var i in _event.Items) i.IsFromEvent = true;
+        DetectEvent();
         _eventDismissed = false;
-        _eventOnly = false;
-        OnPropertyChanged(nameof(EventOnly));
-        RaiseEventChanged();
 
         _selectedCount = 0;
         _selectedBytes = 0;
@@ -474,6 +473,21 @@ public sealed class MainViewModel : ObservableObject
     }
 
     // ---------------------------------------------------------------- event card
+
+    /// <summary>Runs the mass-deletion detector over the current items, and clears the event filter.</summary>
+    private void DetectEvent()
+    {
+        _event = DeletionEventDetector.Detect(_items, Format.Now, _detector);
+        foreach (var i in _items) i.IsFromEvent = false;
+        if (_event is not null) foreach (var i in _event.Items) i.IsFromEvent = true;
+        if (_eventOnly)
+        {
+            _eventOnly = false;
+            OnPropertyChanged(nameof(EventOnly));
+            ApplyFilter();
+        }
+        RaiseEventChanged();
+    }
 
     private DeletionEvent? _event;
     private bool _eventDismissed;
@@ -666,36 +680,38 @@ public sealed class MainViewModel : ObservableObject
 
     // ---------------------------------------------------------------- pages
 
-    private bool _isHistoryPage;
-    public bool IsHistoryPage
-    {
-        get => _isHistoryPage;
-        set
-        {
-            if (!value || _isHistoryPage) return;
-            ShowPage(history: true);
-        }
-    }
-    public bool IsBinPage
-    {
-        get => !_isHistoryPage;
-        set
-        {
-            if (!value || !_isHistoryPage) return;
-            ShowPage(history: false);
-        }
-    }
+    public enum AppPage { Bin, History, Settings }
 
-    public string PageTitle => _isHistoryPage ? "Restore history" : "Recycle bin";
+    private AppPage _page = AppPage.Bin;
 
-    private void ShowPage(bool history)
+    // Two-way bound to the nav radio buttons; only "checked" switches page.
+    public bool IsBinPage { get => _page == AppPage.Bin; set { if (value) ShowPage(AppPage.Bin); } }
+    public bool IsHistoryPage { get => _page == AppPage.History; set { if (value) ShowPage(AppPage.History); } }
+    public bool IsSettingsPage { get => _page == AppPage.Settings; set { if (value) ShowPage(AppPage.Settings); } }
+
+    public string PageTitle => _page switch
     {
-        _isHistoryPage = history;
-        OnPropertyChanged(nameof(IsHistoryPage));
+        AppPage.History => "Restore history",
+        AppPage.Settings => "Settings",
+        _ => "Recycle bin",
+    };
+
+    private void ShowPage(AppPage page)
+    {
+        if (_page == page) return;
+        _page = page;
         OnPropertyChanged(nameof(IsBinPage));
+        OnPropertyChanged(nameof(IsHistoryPage));
+        OnPropertyChanged(nameof(IsSettingsPage));
         OnPropertyChanged(nameof(PageTitle));
-        if (history) ReloadHistory();
+        if (page == AppPage.History) ReloadHistory();
     }
+
+    // ---------------------------------------------------------------- settings
+
+    public SettingsViewModel Settings { get; }
+
+    private DetectorOptions _detector;
 
     // ---------------------------------------------------------------- restore history
 

@@ -83,6 +83,15 @@ internal static class DebugSnapshot
                 await Task.Delay(800);
             }
 
+            // Settings: as loaded, then with invalid entries (never saved, so no real settings change).
+            vm.IsSettingsPage = true;
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "10-settings.png"));
+            vm.Settings.ClientId = "not-a-guid";
+            vm.Settings.MinItems = "5";
+            await Task.Delay(300);
+            Save(window, Path.Combine(dir, "11-settings-errors.png"));
+
             window.Close();
         };
     }

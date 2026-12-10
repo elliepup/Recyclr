@@ -293,7 +293,7 @@
 
                     <!-- Bottom: settings + account -->
                     <StackPanel DockPanel.Dock="Bottom">
-                        <RadioButton Style="{StaticResource Nav}" GroupName="Nav">
+                        <RadioButton Style="{StaticResource Nav}" GroupName="Nav" IsChecked="{Binding IsSettingsPage}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="26"/>
@@ -562,6 +562,191 @@
                     <TextBlock Grid.Column="4" Text="{Binding ResultSummary}" HorizontalAlignment="Right"
                                VerticalAlignment="Center" FontSize="12.5" Typography.NumeralAlignment="Tabular"
                                Foreground="{StaticResource Brush.TextTertiary}"/>
+                </Grid>
+
+                <!-- ======================================================= Settings page -->
+                <Grid Grid.Row="1" Grid.RowSpan="4" Background="{StaticResource Brush.Canvas}" Panel.ZIndex="10"
+                      Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolToVis}}">
+                    <Grid.Resources>
+                        <Style x:Key="Settings.Card" TargetType="Border">
+                            <Setter Property="Margin" Value="0,0,0,16"/>
+                            <Setter Property="Padding" Value="20,18"/>
+                            <Setter Property="CornerRadius" Value="12"/>
+                            <Setter Property="BorderThickness" Value="1"/>
+                            <Setter Property="Background" Value="{StaticResource Brush.Surface}"/>
+                            <Setter Property="BorderBrush" Value="{StaticResource Brush.Border}"/>
+                        </Style>
+                        <Style x:Key="Settings.Heading" TargetType="TextBlock">
+                            <Setter Property="FontSize" Value="15"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                        </Style>
+                        <Style x:Key="Settings.Label" TargetType="TextBlock">
+                            <Setter Property="Margin" Value="0,14,0,6"/>
+                            <Setter Property="FontSize" Value="12.5"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter Property="Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                        </Style>
+                        <Style x:Key="Settings.Hint" TargetType="TextBlock">
+                            <Setter Property="Margin" Value="0,4,0,0"/>
+                            <Setter Property="FontSize" Value="12"/>
+                            <Setter Property="TextWrapping" Value="Wrap"/>
+                            <Setter Property="Foreground" Value="{StaticResource Brush.TextTertiary}"/>
+                        </Style>
+                        <!-- Shown only when there is an error -->
+                        <Style x:Key="Settings.Error" TargetType="TextBlock" BasedOn="{StaticResource Settings.Hint}">
+                            <Setter Property="Foreground" Value="{StaticResource Brush.Warn}"/>
+                            <Style.Triggers>
+                                <Trigger Property="Text" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </Trigger>
+                                <Trigger Property="Text" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Grid.Resources>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Margin="32,14,32,16">
+                        <TextBlock Text="Settings" FontFamily="{StaticResource Font.Display}" FontSize="26" FontWeight="SemiBold"/>
+                        <TextBlock Margin="0,4,0,0" Text="Saved on this computer for your Windows account. Leave a field blank to use the default."
+                                   Foreground="{StaticResource Brush.TextTertiary}"/>
+                    </StackPanel>
+
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  DataContext="{Binding Settings}">
+                        <StackPanel Margin="32,0,32,8" MaxWidth="680" HorizontalAlignment="Left">
+
+                            <!-- Connection -->
+                            <Border Style="{StaticResource Settings.Card}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Settings.Heading}" Text="Microsoft 365 connection"/>
+                                    <TextBlock Style="{StaticResource Settings.Hint}" Text="{Binding ModeText}"/>
+
+                                    <TextBlock Style="{StaticResource Settings.Label}" Text="Client ID"/>
+                                    <TextBox Style="{StaticResource Input}" Tag="{Binding ClientIdPlaceholder}"
+                                             Text="{Binding ClientId, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Style="{StaticResource Settings.Error}" Text="{Binding ClientIdError}"/>
+                                    <TextBlock Style="{StaticResource Settings.Hint}"
+                                               Text="The Application (client) ID of Recyclr's app registration in Entra."/>
+
+                                    <TextBlock Style="{StaticResource Settings.Label}" Text="Tenant"/>
+                                    <TextBox Style="{StaticResource Input}" Tag="{Binding TenantPlaceholder}"
+                                             Text="{Binding Tenant, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <TextBlock Style="{StaticResource Settings.Error}" Text="{Binding TenantError}"/>
+                                    <TextBlock Style="{StaticResource Settings.Hint}"
+                                               Text="Tenant ID or domain. &quot;organizations&quot; accepts any work account, which a multitenant registration needs."/>
+
+                                    <TextBlock Style="{StaticResource Settings.Label}" Text="SharePoint permission"/>
+                                    <Border Padding="2" CornerRadius="8" HorizontalAlignment="Left"
+                                            Background="{StaticResource Brush.SurfaceSunken}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton Style="{StaticResource Segment}" GroupName="Scope" Content="AllSites.Write"
+                                                         IsChecked="{Binding UseWriteScope}"/>
+                                            <RadioButton Style="{StaticResource Segment}" GroupName="Scope" Content="AllSites.Manage"
+                                                         IsChecked="{Binding UseManageScope}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <TextBlock Style="{StaticResource Settings.Hint}"
+                                               Text="Must match a delegated permission granted to the app registration. Write is enough to restore as a site collection admin."/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Detector -->
+                            <Border Style="{StaticResource Settings.Card}">
+                                <StackPanel>
+                                    <Grid>
+                                        <TextBlock Style="{StaticResource Settings.Heading}" Text="Mass-deletion detection"/>
+                                        <Button Style="{StaticResource Btn.Ghost}" HorizontalAlignment="Right" Margin="0,-6,-8,0"
+                                                Content="Reset to defaults" Command="{Binding ResetDetectorCommand}"/>
+                                    </Grid>
+                                    <TextBlock Style="{StaticResource Settings.Hint}"
+                                               Text="A deletion event is one person deleting at least this many items, with no longer gap between deletions, within the look-back window. Changes apply as soon as you save."/>
+                                    <Grid Margin="0,0,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="16"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="16"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource Settings.Label}" Text="Minimum items"/>
+                                            <TextBox Style="{StaticResource Input}" Tag="{Binding MinItemsPlaceholder}"
+                                                     Text="{Binding MinItems, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <TextBlock Style="{StaticResource Settings.Error}" Text="{Binding MinItemsError}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Style="{StaticResource Settings.Label}" Text="Longest gap (minutes)"/>
+                                            <TextBox Style="{StaticResource Input}" Tag="{Binding MaxGapPlaceholder}"
+                                                     Text="{Binding MaxGapMinutes, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <TextBlock Style="{StaticResource Settings.Error}" Text="{Binding MaxGapError}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock Style="{StaticResource Settings.Label}" Text="Look back (days)"/>
+                                            <TextBox Style="{StaticResource Input}" Tag="{Binding LookbackPlaceholder}"
+                                                     Text="{Binding LookbackDays, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <TextBlock Style="{StaticResource Settings.Error}" Text="{Binding LookbackError}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Local data -->
+                            <Border Style="{StaticResource Settings.Card}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,16,0">
+                                        <TextBlock Style="{StaticResource Settings.Heading}" Text="Local data"/>
+                                        <TextBlock Style="{StaticResource Settings.Hint}"
+                                                   Text="Restore history, these settings, the sign-in token cache and the last site you opened."/>
+                                        <TextBlock Margin="0,6,0,0" FontSize="12" Text="{Binding DataFolder}" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{StaticResource Brush.TextSecondary}"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Style="{StaticResource Btn}" VerticalAlignment="Center"
+                                            Content="Open folder" Command="{Binding OpenDataFolderCommand}"/>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Save bar -->
+                    <Border Grid.Row="2" DataContext="{Binding Settings}" BorderThickness="0,1,0,0"
+                            BorderBrush="{StaticResource Brush.Border}" Padding="32,12">
+                        <Grid MaxWidth="680" HorizontalAlignment="Left" Width="680">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock VerticalAlignment="Center" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,16,0"
+                                       Text="{Binding Message}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding MessageIsError}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource Brush.Warn}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                <Button Style="{StaticResource Btn}" Margin="0,0,8,0" Content="Restart now"
+                                        Command="{Binding RestartCommand}"
+                                        ToolTip="Close and reopen Recyclr with the saved connection settings"
+                                        Visibility="{Binding NeedsRestart, Converter={StaticResource BoolToVis}}"/>
+                                <Button Style="{StaticResource Btn.Primary}" Content="Save" Command="{Binding SaveCommand}"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                 </Grid>
 
                 <!-- ======================================================= Restore history page -->

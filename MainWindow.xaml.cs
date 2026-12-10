@@ -15,11 +15,18 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        var config = AppConfig.Load();
+        var defaults = AppConfig.LoadFiles();
+        var userSettings = UserSettings.Load();
+        var config = defaults.With(userSettings);
         IRecycleBinService service = config.IsDemo
             ? new MockRecycleBinService()
             : new SharePointRecycleBinService(config, () => new WindowInteropHelper(this).Handle);
-        var vm = new MainViewModel(service, AppState.Load(config.IsDemo));
+        var settings = new SettingsViewModel(userSettings, defaults, config)
+        {
+            RequestRestart = Restart,
+            OpenFolder = path => System.Diagnostics.Process.Start("explorer.exe", $"\"{path}\""),
+        };
+        var vm = new MainViewModel(service, AppState.Load(config.IsDemo), settings: settings);
         vm.PickExportPath = PickExportPath;
         DataContext = vm;
         // Sign-in may open the Windows account broker, which needs our window handle.
@@ -57,6 +64,14 @@ public partial class MainWindow : Window
             OverwritePrompt = true,
         };
         return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+    }
+
+    /// <summary>Starts a fresh copy and closes this one, so new connection settings take effect.</summary>
+    private void Restart()
+    {
+        if (Environment.ProcessPath is not { } exe) return;
+        System.Diagnostics.Process.Start(exe);
+        Application.Current.Shutdown();
     }
 
     private void Row_Click(object sender, MouseButtonEventArgs e)

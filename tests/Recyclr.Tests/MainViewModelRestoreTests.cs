@@ -172,6 +172,40 @@ public sealed class MainViewModelRestoreTests : IDisposable
     });
 
     [Fact]
+    public void Saving_detector_settings_rechecks_for_a_deletion_event() => Ui.Run(async () =>
+    {
+        // 50 items deleted a second apart: under the default 100, over a threshold of 30.
+        var settingsPath = Path.Combine(_historyRoot, "settings.json");
+        var settings = new SettingsViewModel(UserSettings.Load(settingsPath), new AppConfig(), new AppConfig());
+        var vm = new MainViewModel(new FakeService(TestData.Items(50)),
+            new AppState { LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, new RestoreHistory(_historyRoot), settings);
+        vm.Start();
+        await vm.Initialization;
+        Assert.False(vm.HasEvent);
+
+        settings.MinItems = "30";
+        settings.SaveCommand.Execute(null);
+
+        Assert.True(vm.HasEvent);
+        Assert.Equal(50, vm.EventCount);
+    });
+
+    [Fact]
+    public void Nav_switches_one_page_at_a_time() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(TestData.Items(1)));
+
+        vm.IsSettingsPage = true;
+        Assert.Equal((false, false, true, "Settings"), (vm.IsBinPage, vm.IsHistoryPage, vm.IsSettingsPage, vm.PageTitle));
+
+        vm.IsHistoryPage = true;
+        Assert.Equal((false, true, false), (vm.IsBinPage, vm.IsHistoryPage, vm.IsSettingsPage));
+
+        vm.IsHistoryPage = false; // a radio button unchecking itself doesn't leave the page
+        Assert.True(vm.IsHistoryPage);
+    });
+
+    [Fact]
     public void The_person_filter_limits_what_gets_restored() => Ui.Run(async () =>
     {
         var items = TestData.Items(4);
