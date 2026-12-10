@@ -13,7 +13,7 @@ public sealed class AppConfig
 {
     public string ClientId { get; set; } = "";
     public string Tenant { get; set; } = "organizations";
-    public string[] SharePointScopes { get; set; } = ["AllSites.Write"];
+    public string[] SharePointScopes { get; set; } = ["AllSites.FullControl"];
 
     public bool IsDemo =>
         string.IsNullOrWhiteSpace(ClientId) || Environment.GetEnvironmentVariable("RECYCLR_DEMO") == "1";
@@ -69,7 +69,7 @@ public sealed class UserSettings
 {
     public string? ClientId { get; set; }
     public string? Tenant { get; set; }
-    /// <summary>"AllSites.Write" or "AllSites.Manage".</summary>
+    /// <summary>"AllSites.FullControl" (the default), "AllSites.Manage" or "AllSites.Write".</summary>
     public string? SharePointScope { get; set; }
     public int? MinItems { get; set; }
     public int? MaxGapMinutes { get; set; }

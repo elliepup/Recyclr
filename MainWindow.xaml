@@ -828,14 +828,16 @@
                                     <Border Padding="2" CornerRadius="8" HorizontalAlignment="Left"
                                             Background="{StaticResource Brush.SurfaceSunken}">
                                         <StackPanel Orientation="Horizontal">
-                                            <RadioButton Style="{StaticResource Segment}" GroupName="Scope" Content="AllSites.Write"
-                                                         IsChecked="{Binding UseWriteScope}"/>
+                                            <RadioButton Style="{StaticResource Segment}" GroupName="Scope" Content="AllSites.FullControl"
+                                                         IsChecked="{Binding UseFullControlScope}"/>
                                             <RadioButton Style="{StaticResource Segment}" GroupName="Scope" Content="AllSites.Manage"
                                                          IsChecked="{Binding UseManageScope}"/>
+                                            <RadioButton Style="{StaticResource Segment}" GroupName="Scope" Content="AllSites.Write"
+                                                         IsChecked="{Binding UseWriteScope}"/>
                                         </StackPanel>
                                     </Border>
                                     <TextBlock Style="{StaticResource Settings.Hint}"
-                                               Text="Must match a delegated permission granted to the app registration. Write is enough to restore as a site collection admin."/>
+                                               Text="Must match a delegated permission granted to the app registration. SharePoint limits Recyclr to this and to your own rights, whichever is less. FullControl is needed for site collection admins to see the site collection bin and second-stage items; with Write or Manage, Recyclr sees only the site's own bin."/>
                                 </StackPanel>
                             </Border>
 
@@ -1465,7 +1467,7 @@
                                         <TextBlock Style="{StaticResource Step.Text}" Margin="0,8,0,0">
                                             <Run Text="Microsoft Graph   " FontWeight="SemiBold" Foreground="{StaticResource Brush.Text}"/><Run Text="User.Read, Sites.Read.All" FontFamily="Cascadia Mono, Consolas" FontSize="12.5"/>
                                             <LineBreak/>
-                                            <Run Text="SharePoint            " FontWeight="SemiBold" Foreground="{StaticResource Brush.Text}"/><Run Text="AllSites.Write" FontFamily="Cascadia Mono, Consolas" FontSize="12.5"/>
+                                            <Run Text="SharePoint            " FontWeight="SemiBold" Foreground="{StaticResource Brush.Text}"/><Run Text="AllSites.FullControl" FontFamily="Cascadia Mono, Consolas" FontSize="12.5"/>
                                         </TextBlock>
                                     </StackPanel>
                                 </Grid>

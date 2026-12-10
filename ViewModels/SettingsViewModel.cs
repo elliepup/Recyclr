@@ -16,6 +16,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 {
     public const string WriteScope = "AllSites.Write";
     public const string ManageScope = "AllSites.Manage";
+    public const string FullControlScope = "AllSites.FullControl";
 
     private readonly UserSettings _settings;
     private readonly AppConfig _defaults;
@@ -127,16 +128,21 @@ public sealed partial class SettingsViewModel : ObservableObject
     private string _tenant = "";
     public string Tenant { get => _tenant; set { if (Set(ref _tenant, value)) Edited(); } }
 
-    private bool _useManage;
-    public bool UseWriteScope { get => !_useManage; set { if (value) SetScope(manage: false); } }
-    public bool UseManageScope { get => _useManage; set { if (value) SetScope(manage: true); } }
+    // SharePoint caps what the app can do at this permission, whatever the user's own rights.
+    private string _scope = FullControlScope;
+    public bool UseFullControlScope { get => Is(FullControlScope); set { if (value) SetScope(FullControlScope); } }
+    public bool UseManageScope { get => Is(ManageScope); set { if (value) SetScope(ManageScope); } }
+    public bool UseWriteScope { get => Is(WriteScope); set { if (value) SetScope(WriteScope); } }
 
-    private void SetScope(bool manage)
+    private bool Is(string scope) => string.Equals(_scope, scope, StringComparison.OrdinalIgnoreCase);
+
+    private void SetScope(string scope)
     {
-        if (_useManage == manage) return;
-        _useManage = manage;
-        OnPropertyChanged(nameof(UseWriteScope));
+        if (Is(scope)) return;
+        _scope = scope;
+        OnPropertyChanged(nameof(UseFullControlScope));
         OnPropertyChanged(nameof(UseManageScope));
+        OnPropertyChanged(nameof(UseWriteScope));
         Edited();
     }
 
@@ -161,11 +167,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         _clientId = _settings.ClientId ?? "";
         _tenant = _settings.Tenant ?? "";
         var scope = string.IsNullOrWhiteSpace(_settings.SharePointScope) ? _defaults.SharePointScopes.FirstOrDefault() : _settings.SharePointScope;
-        _useManage = string.Equals(scope, ManageScope, StringComparison.OrdinalIgnoreCase);
+        _scope = scope ?? FullControlScope;
         _minItems = _settings.MinItems?.ToString(CultureInfo.CurrentCulture) ?? "";
         _maxGap = _settings.MaxGapMinutes?.ToString(CultureInfo.CurrentCulture) ?? "";
         _lookback = _settings.LookbackDays?.ToString(CultureInfo.CurrentCulture) ?? "";
-        foreach (var name in new[] { nameof(ClientId), nameof(Tenant), nameof(UseWriteScope), nameof(UseManageScope),
+        foreach (var name in new[] { nameof(ClientId), nameof(Tenant), nameof(UseWriteScope), nameof(UseManageScope), nameof(UseFullControlScope),
                                      nameof(MinItems), nameof(MaxGapMinutes), nameof(LookbackDays) })
             OnPropertyChanged(name);
         Changed();
@@ -207,8 +213,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private string? ScopeToSave =>
         // Only store the scope when it differs from the default, so changing the default later still applies.
-        string.Equals(_useManage ? ManageScope : WriteScope, _defaults.SharePointScopes.FirstOrDefault(), StringComparison.OrdinalIgnoreCase)
-            ? null : _useManage ? ManageScope : WriteScope;
+        string.Equals(_scope, _defaults.SharePointScopes.FirstOrDefault(), StringComparison.OrdinalIgnoreCase) ? null : _scope;
 
     public bool HasChanges =>
         Blank(_clientId) != Blank(_settings.ClientId) ||

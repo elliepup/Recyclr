@@ -121,7 +121,8 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
             using var response = await SharePointSendAsync(site, HttpMethod.Get, PageUrl(scope, pagingInfo), null, ct);
             if (scope == "site" && items.Count == 0 && response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
             {
-                Log.Info($"No access to the site collection recycle bin of {site.Url}; reading the site's bin (first stage only)");
+                Log.Info($"No access to the site collection recycle bin of {site.Url} with {string.Join(", ", _config.SharePointScopes)}; " +
+                         "reading the site's bin (first stage only). Site collection admins need AllSites.FullControl.");
                 scope = "web";
                 continue;
             }

@@ -66,7 +66,7 @@ public class LogTests
         Assert.StartsWith($"Recyclr {AppInfo.Version}", text);
         Assert.Contains("Client ID: abc", text);
         Assert.Contains("Tenant: contoso.onmicrosoft.com", text);
-        Assert.Contains("SharePoint permission: AllSites.Write", text);
+        Assert.Contains("SharePoint permission: AllSites.FullControl", text);
         Assert.Contains($"diag {marker}", text);
     }
 
