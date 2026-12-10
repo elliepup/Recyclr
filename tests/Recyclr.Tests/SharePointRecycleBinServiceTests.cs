@@ -129,7 +129,11 @@ public class SharePointRecycleBinServiceTests
     private static readonly SiteInfo Site = new("https://contoso.sharepoint.com/sites/finance", "Finance");
 
     private static SharePointRecycleBinService Service(FakeHandler handler) =>
-        new(new AppConfig(), (_, _) => Task.FromResult("token"), handler);
+        new(new AppConfig(), (_, _) => Task.FromResult("token"), handler) { RetryDelayUnit = TimeSpan.Zero };
+
+    private static HttpRequestException Dropped() =>
+        new("Error while copying content to a stream.",
+            new System.IO.IOException("Unable to read data from the transport connection: An existing connection was forcibly closed by the remote host."));
 
     private static string Page(IEnumerable<int> ids) => JsonSerializer.Serialize(new
     {
@@ -190,6 +194,51 @@ public class SharePointRecycleBinServiceTests
         Assert.Equal(5, snapshot.Items.Count);
         Assert.Equal(["id-7", "id-8"], snapshot.Items.Where(i => i.Stage == 2).Select(i => i.Id).Order());
         Assert.DoesNotContain(handler.Requests, r => r.Url.Contains("itemState=0"));
+    }
+
+    [Fact]
+    public async Task A_dropped_connection_retries_the_page_and_keeps_what_was_loaded()
+    {
+        int secondPageTries = 0;
+        var handler = new FakeHandler(r =>
+            r.Url.Contains("itemState=2") ? FakeHandler.Json(Page([]))
+            : r.Url.Contains("@p=''") ? FakeHandler.Json(Page(Enumerable.Range(1, 5000)))
+            : ++secondPageTries < 3 ? throw Dropped()
+            : FakeHandler.Json(Page(Enumerable.Range(5001, 3))));
+
+        var snapshot = await Service(handler).LoadAsync(Site, null, CancellationToken.None);
+
+        Assert.Equal(5003, snapshot.Items.Count);
+        Assert.Equal(3, secondPageTries);
+        Assert.Equal(1, handler.Requests.Count(r => r.Url.Contains("@p=''") && r.Url.Contains("itemState=1"))); // page 1 not refetched
+    }
+
+    [Fact]
+    public async Task A_connection_that_keeps_dropping_gives_up()
+    {
+        var handler = new FakeHandler(_ => throw Dropped());
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => Service(handler).LoadAsync(Site, null, CancellationToken.None));
+        Assert.Equal(SharePointRecycleBinService.MaxLoadAttempts, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Cancelling_isnt_retried()
+    {
+        using var cts = new CancellationTokenSource();
+        var handler = new FakeHandler(_ => { cts.Cancel(); throw new TaskCanceledException(); });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Service(handler).LoadAsync(Site, null, cts.Token));
+        Assert.Single(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Only_network_failures_count_as_dropped(bool network)
+    {
+        Exception ex = network ? Dropped() : new HttpRequestException("Forbidden", null, System.Net.HttpStatusCode.Forbidden);
+        Assert.Equal(network, SharePointRecycleBinService.IsDroppedConnection(ex, CancellationToken.None));
     }
 
     [Fact]
