@@ -40,6 +40,38 @@ To run against a real tenant:
 
 Local state (last site, settings, token cache, restore history) lives in `%LOCALAPPDATA%\Recyclr`.
 
+## Packaging
+
+```powershell
+.\tools\Publish-Recyclr.ps1 -ClientId <client-id> -Tenant <tenant-id>
+```
+
+This makes `dist\Recyclr-<version>\` and a zip of it, holding two files:
+
+- `Recyclr.exe`, about 60 MB, self-contained. The .NET runtime is inside it, so nothing needs installing.
+  It runs from anywhere (a share, `C:\Program Files\Recyclr`, a user's Downloads) and keeps its data in
+  `%LOCALAPPDATA%\Recyclr` per Windows user.
+- `appsettings.json`, holding the connection. With `-ClientId`/`-Tenant`, people go straight to sign-in.
+  Without them, they get the setup screen. Neither value is a secret. Settings saved in the app override
+  this file.
+
+The version comes from `<Version>` in `Recyclr.csproj`; bump it for each release. Settings shows it, and
+so does every log.
+
+**Deploying.** Copy the folder to a share, or wrap it as an Intune Win32 app (`IntuneWinAppUtil.exe` on
+the folder, install command copying it to `%ProgramFiles%\Recyclr`, detection on `Recyclr.exe`'s
+version). The exe isn't signed. AppLocker must allow it (path or hash rule). Windows SmartScreen warns
+about an unsigned exe only when it was downloaded from the internet, not when it comes from a share or
+Intune.
+
+**AppLocker/WDAC DLL rules.** A single-file exe unpacks its native DLLs (WPF, the sign-in broker) to
+`%TEMP%\.net` on first run. Where DLL rules would block that, publish with `-Folder` to keep them as
+loose files next to the exe.
+
+**The app registration** is the one under *Running*, with `AllSites.FullControl`. Admin consent is
+granted once per tenant. Every user still needs their own SharePoint rights: the app does nothing they
+couldn't do themselves.
+
 ## Tests
 
 ```
