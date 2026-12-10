@@ -18,6 +18,35 @@ public sealed record PersonOption(Person? Person, string Label, int Count, bool 
     public string CountText => Count.ToString("N0");
 }
 
+/// <summary>A row in the recent-sites list.</summary>
+public sealed class RecentSiteRow(RecentSite recent)
+{
+    public RecentSite Recent { get; } = recent;
+    public SiteInfo Site => new(Recent.Url, Recent.Title);
+    public string Title => Recent.Title;
+    public string Url => Recent.Url;
+    public string Initial => Site.Initial;
+
+    /// <summary>"11,993 items · Today, 1:25 PM": how big the bin was, so a slow one is no surprise.</summary>
+    public string DetailText
+    {
+        get
+        {
+            var when = Recent.LastOpened == default ? null : Opened(Recent.LastOpened);
+            var count = Recent.ItemCount is { } n ? Format.Count(n, "item") : null;
+            return string.Join("  ·  ", new[] { count, when }.Where(s => s is not null));
+        }
+    }
+
+    private static string Opened(DateTime t) => (DateTime.Now.Date - t.Date).Days switch
+    {
+        0 => $"Today, {t:h:mm tt}",
+        1 => $"Yesterday, {t:h:mm tt}",
+        < 7 => $"{t:dddd}",
+        _ => $"{t:MMM d}",
+    };
+}
+
 /// <summary>A preset in the date filter, with how many items it would show.</summary>
 public sealed record DateOption(DateRange Range, string Label, int Count, bool IsCurrent)
 {
@@ -91,6 +120,8 @@ public sealed class MainViewModel : ObservableObject
         SignOutCommand = new RelayCommand(() => _ = SignOutAsync(), () => IsSignedIn && !IsRestoring);
         OpenSitePickerCommand = new RelayCommand(OpenSitePicker, () => IsSignedIn && !IsRestoring);
         PickSiteCommand = new RelayCommand<SiteInfo>(s => _ = PickSiteAsync(s));
+        OpenRecentSiteCommand = new RelayCommand<RecentSiteRow>(r => _ = PickSiteAsync(r.Site), _ => !IsRestoring);
+        ForgetRecentSiteCommand = new RelayCommand<RecentSiteRow>(r => { _state.Forget(r.Url); _state.Save(); RebuildRecentSites(); });
         SubmitSiteQueryCommand = new RelayCommand(() => { if (SiteResults.FirstOrDefault() is { } s) _ = PickSiteAsync(s); });
     }
 
@@ -133,6 +164,8 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand StatusActionCommand { get; }
     public RelayCommand SignOutCommand { get; }
     public RelayCommand OpenSitePickerCommand { get; }
+    public RelayCommand<RecentSiteRow> OpenRecentSiteCommand { get; }
+    public RelayCommand<RecentSiteRow> ForgetRecentSiteCommand { get; }
     public RelayCommand<SiteInfo> PickSiteCommand { get; }
     public RelayCommand SubmitSiteQueryCommand { get; }
 
@@ -146,6 +179,8 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!Set(ref _phase, value)) return;
             OnPropertyChanged(nameof(ShowStatus));
+            OnPropertyChanged(nameof(IsSiteChooserVisible));
+            OnPropertyChanged(nameof(PageTitle));
             OnPropertyChanged(nameof(IsLoading));
             OnPropertyChanged(nameof(IsEmpty));
             OnPropertyChanged(nameof(ShowList));
@@ -233,6 +268,7 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!Set(ref _account, value)) return;
             OnPropertyChanged(nameof(IsSignedIn));
+            OnPropertyChanged(nameof(IsSiteChooserVisible));
             OnPropertyChanged(nameof(AccountName));
             OnPropertyChanged(nameof(AccountInitials));
             OnPropertyChanged(nameof(AccountDetail));
@@ -300,25 +336,58 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task AfterSignInAsync()
     {
-        // Demo mode opens straight onto a sample site.
-        if (IsDemo && _state.LastSiteUrl is null &&
-            (await _service.FindSitesAsync("", CancellationToken.None)).FirstOrDefault() is { } first)
-        {
-            _state.LastSiteUrl = first.Url;
-            _state.LastSiteTitle = first.Title;
-        }
-
-        if (_state.LastSiteUrl is { } url)
+        RebuildRecentSites();
+        // A large bin can take a minute to load, so start on the site chooser rather than
+        // loading whatever was open last, unless the user asked for that.
+        if (_state.ReopenLastSite && _state.LastSiteUrl is { } url)
         {
             CurrentSite = new SiteInfo(url, _state.LastSiteTitle ?? url);
             await LoadAsync();
         }
-        else
+        else ShowSiteChooser();
+    }
+
+    // ---------------------------------------------------------------- site chooser
+
+    /// <summary>The start screen: recent sites, and the sites you follow or search for.</summary>
+    public bool IsSiteChooserVisible => IsSignedIn && Phase == Phase.NoSite;
+
+    private void ShowSiteChooser()
+    {
+        SetStatus(Phase.NoSite, "Choose a site", "Pick the SharePoint site whose recycle bin you want to work with.", "Choose a site");
+        _siteQuery = "";
+        OnPropertyChanged(nameof(SiteQuery));
+        _ = SearchSitesAsync();
+    }
+
+    public ObservableCollection<RecentSiteRow> RecentSites { get; } = [];
+    public bool HasRecentSites => RecentSites.Count > 0;
+    /// <summary>Recent sites head the list until a search is typed.</summary>
+    public bool ShowRecentSitesInList => HasRecentSites && _siteQuery.Trim().Length == 0;
+    public string SiteListHeading => _siteQuery.Trim().Length == 0 ? "Sites you follow" : "Search results";
+
+    private void RebuildRecentSites()
+    {
+        RecentSites.Clear();
+        foreach (var r in _state.RecentSites) RecentSites.Add(new RecentSiteRow(r));
+        OnPropertyChanged(nameof(HasRecentSites));
+        OnPropertyChanged(nameof(ShowRecentSitesInList));
+    }
+
+    public bool ReopenLastSite
+    {
+        get => _state.ReopenLastSite;
+        set
         {
-            SetStatus(Phase.NoSite, "Choose a site", "Pick the SharePoint site whose recycle bin you want to work with.", "Choose a site");
-            OpenSitePicker();
+            if (_state.ReopenLastSite == value) return;
+            _state.ReopenLastSite = value;
+            _state.Save();
+            OnPropertyChanged();
         }
     }
+
+    /// <summary>Opens a site and waits for its bin to load. For the debug snapshot and tests.</summary>
+    internal Task OpenSiteAsync(SiteInfo site) => PickSiteAsync(site);
 
     private async Task SignOutAsync()
     {
@@ -367,6 +436,8 @@ public sealed class MainViewModel : ObservableObject
         set
         {
             if (!Set(ref _siteQuery, value)) return;
+            OnPropertyChanged(nameof(ShowRecentSitesInList));
+            OnPropertyChanged(nameof(SiteListHeading));
             _siteSearchTimer.Stop();
             _siteSearchTimer.Start();
         }
@@ -415,8 +486,11 @@ public sealed class MainViewModel : ObservableObject
         {
             var sites = await _service.FindSitesAsync(query, cts.Token);
             if (cts.IsCancellationRequested) return;
+            // With no search, recent sites are listed on their own above; don't repeat them.
+            if (query.Length == 0)
+                sites = [.. sites.Where(s => !_state.RecentSites.Any(r => string.Equals(r.Url, s.Url, StringComparison.OrdinalIgnoreCase)))];
             foreach (var s in sites) SiteResults.Add(s);
-            if (sites.Count == 0)
+            if (sites.Count == 0 && !(query.Length == 0 && HasRecentSites))
                 SiteSearchMessage = query.Length == 0
                     ? "You aren't following any sites. Search by name, or paste a site URL."
                     : "No sites match. Try another name, or paste the site URL.";
@@ -451,9 +525,9 @@ public sealed class MainViewModel : ObservableObject
 
         IsSitePickerOpen = false;
         CurrentSite = site;
-        _state.LastSiteUrl = site.Url;
-        _state.LastSiteTitle = site.Title;
+        _state.Remember(site, DateTime.Now);
         _state.Save();
+        RebuildRecentSites();
         await LoadAsync();
     }
 
@@ -475,6 +549,9 @@ public sealed class MainViewModel : ObservableObject
             if (cts.IsCancellationRequested) return;
             Log.Info($"Loaded {Format.Count(snapshot.Items.Count, "item")} from {site.Url} in {timer.Elapsed.TotalSeconds:0.0}s" +
                      $"{(snapshot.IsSiteAdmin ? " (site admin)" : "")}");
+            _state.RecordItemCount(site.Url, snapshot.Items.Count);
+            _state.Save();
+            RebuildRecentSites();
 
             _isSiteAdmin = snapshot.IsSiteAdmin;
             OnPropertyChanged(nameof(AccountDetail));
@@ -935,6 +1012,7 @@ public sealed class MainViewModel : ObservableObject
         AppPage.Events => "Deletion events",
         AppPage.History => "Restore history",
         AppPage.Settings => "Settings",
+        _ when IsSiteChooserVisible => "Choose a site",
         _ => "Recycle bin",
     };
 

@@ -107,11 +107,58 @@ public sealed class UserSettings
 }
 
 /// <summary>Small bits of state kept between launches. Demo and live keep separate files.</summary>
+/// <summary>A site opened before, for the site chooser.</summary>
+public sealed class RecentSite
+{
+    public string Url { get; set; } = "";
+    public string Title { get; set; } = "";
+    public DateTime LastOpened { get; set; }
+    /// <summary>Items in the bin when it last finished loading; null until one has.</summary>
+    public int? ItemCount { get; set; }
+}
+
 public sealed class AppState
 {
+    public const int MaxRecentSites = 8;
+
     public string? LastSiteUrl { get; set; }
     public string? LastSiteTitle { get; set; }
     public bool SignedOut { get; set; }
+
+    /// <summary>Newest first.</summary>
+    public List<RecentSite> RecentSites { get; set; } = [];
+
+    /// <summary>Skip the site chooser at start and load the last site, as before.</summary>
+    public bool ReopenLastSite { get; set; }
+
+    /// <summary>Puts a site at the top of the recent list (and makes it the last site).</summary>
+    public void Remember(SiteInfo site, DateTime when)
+    {
+        var existing = Find(site.Url);
+        RecentSites.RemoveAll(r => string.Equals(r.Url, site.Url, StringComparison.OrdinalIgnoreCase));
+        RecentSites.Insert(0, new RecentSite { Url = site.Url, Title = site.Title, LastOpened = when, ItemCount = existing?.ItemCount });
+        if (RecentSites.Count > MaxRecentSites) RecentSites.RemoveRange(MaxRecentSites, RecentSites.Count - MaxRecentSites);
+        LastSiteUrl = site.Url;
+        LastSiteTitle = site.Title;
+    }
+
+    public void RecordItemCount(string url, int count)
+    {
+        if (Find(url) is { } recent) recent.ItemCount = count;
+    }
+
+    public void Forget(string url)
+    {
+        RecentSites.RemoveAll(r => string.Equals(r.Url, url, StringComparison.OrdinalIgnoreCase));
+        if (string.Equals(LastSiteUrl, url, StringComparison.OrdinalIgnoreCase))
+        {
+            LastSiteUrl = RecentSites.FirstOrDefault()?.Url;
+            LastSiteTitle = RecentSites.FirstOrDefault()?.Title;
+        }
+    }
+
+    private RecentSite? Find(string url) =>
+        RecentSites.FirstOrDefault(r => string.Equals(r.Url, url, StringComparison.OrdinalIgnoreCase));
 
     private string _path = "";
 
@@ -122,13 +169,19 @@ public sealed class AppState
         try { if (File.Exists(path)) state = JsonSerializer.Deserialize<AppState>(File.ReadAllText(path)); }
         catch (JsonException) { /* corrupt state is not worth failing over */ }
         state ??= new AppState();
+        state.RecentSites ??= [];
+        // Before the recent list there was only the last site.
+        if (state.RecentSites.Count == 0 && state.LastSiteUrl is { } url)
+            state.RecentSites.Add(new RecentSite { Url = url, Title = state.LastSiteTitle ?? url });
         state._path = path;
         return state;
     }
 
+    /// <summary>Writes the state back to where it was loaded from; a state made in code (tests) isn't saved.</summary>
     public void Save()
     {
+        if (_path.Length == 0) return;
         try { File.WriteAllText(_path, JsonSerializer.Serialize(this)); }
-        catch (IOException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

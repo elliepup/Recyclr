@@ -60,6 +60,64 @@
             </Setter>
         </Style>
 
+        <!-- Site rows: used by the site chooser and the sidebar site picker -->
+        <DataTemplate x:Key="RecentSiteRow">
+            <Button Style="{StaticResource Btn.Ghost}" Height="52" Padding="10,0" HorizontalContentAlignment="Stretch"
+                    FontWeight="Normal" ToolTip="{Binding Url}"
+                    Command="{Binding DataContext.OpenRecentSiteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                    CommandParameter="{Binding}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource Brush.AccentSoft}">
+                        <TextBlock Text="{Binding Initial}" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{StaticResource Brush.AccentText}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="12,0,12,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{StaticResource Brush.Text}"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Margin="0,1,0,0" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource Brush.TextTertiary}" Typography.NumeralAlignment="Tabular">
+                            <Run Text="{Binding DetailText, Mode=OneWay}"/>
+                        </TextBlock>
+                    </StackPanel>
+                    <Button Grid.Column="2" Style="{StaticResource Btn.Icon}" Width="26" Height="26" FontSize="9"
+                            Content="&#xE711;" ToolTip="Remove from recent sites"
+                            Command="{Binding DataContext.ForgetRecentSiteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                            CommandParameter="{Binding}"/>
+                </Grid>
+            </Button>
+        </DataTemplate>
+
+        <DataTemplate x:Key="SiteResultRow">
+            <Button Style="{StaticResource Btn.Ghost}" Height="52" Padding="10,0" HorizontalContentAlignment="Stretch"
+                    FontWeight="Normal"
+                    Command="{Binding DataContext.PickSiteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                    CommandParameter="{Binding}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Width="30" Height="30" CornerRadius="8" Background="{StaticResource Brush.SurfaceSunken}">
+                        <TextBlock Text="{Binding Initial}" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{StaticResource Brush.TextSecondary}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="{StaticResource Brush.Text}"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Margin="0,1,0,0" Text="{Binding Url}" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource Brush.TextTertiary}"/>
+                    </StackPanel>
+                </Grid>
+            </Button>
+        </DataTemplate>
+
         <!-- A clickable column header: header text, an arrow on the sorted column -->
         <Style x:Key="SortHeader" TargetType="Button">
             <Setter Property="FontSize" Value="12"/>
@@ -269,8 +327,17 @@
                                 <TextBlock Text="{Binding SiteSearchMessage}" Margin="8,10,8,4" FontSize="12" TextWrapping="Wrap"
                                            Foreground="{StaticResource Brush.TextSecondary}"
                                            Visibility="{Binding HasSiteSearchMessage, Converter={StaticResource BoolToVis}}"/>
-                                <ScrollViewer MaxHeight="320" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto"
+                                <ScrollViewer MaxHeight="420" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto"
                                               HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                    <StackPanel>
+                                    <StackPanel Visibility="{Binding ShowRecentSitesInList, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="Recent" Margin="8,4,0,4" FontSize="11.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Brush.TextTertiary}"/>
+                                        <ItemsControl ItemsSource="{Binding RecentSites}" ItemTemplate="{StaticResource RecentSiteRow}"
+                                                      Focusable="False"/>
+                                        <TextBlock Text="{Binding SiteListHeading}" Margin="8,10,0,4" FontSize="11.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Brush.TextTertiary}"/>
+                                    </StackPanel>
                                     <ItemsControl ItemsSource="{Binding SiteResults}" Focusable="False">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
@@ -299,6 +366,7 @@
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
+                                    </StackPanel>
                                 </ScrollViewer>
                             </StackPanel>
                         </Border>
@@ -733,6 +801,59 @@
                     <TextBlock Grid.Column="5" Text="{Binding ResultSummary}" HorizontalAlignment="Right"
                                VerticalAlignment="Center" FontSize="12.5" Typography.NumeralAlignment="Tabular"
                                Foreground="{StaticResource Brush.TextTertiary}"/>
+                </Grid>
+
+                <!-- ======================================================= Site chooser -->
+                <!-- The start screen: nothing loads until a site is picked. Below the other pages (ZIndex 10). -->
+                <Grid Grid.Row="1" Grid.RowSpan="4" Background="{StaticResource Brush.Canvas}" Panel.ZIndex="9"
+                      Visibility="{Binding IsSiteChooserVisible, Converter={StaticResource BoolToVis}}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="32,14,32,24">
+                            <TextBlock Text="Choose a site" FontFamily="{StaticResource Font.Display}" FontSize="26" FontWeight="SemiBold"/>
+                            <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{StaticResource Brush.TextTertiary}"
+                                       Text="Recyclr reads a site's whole recycle bin when you open it, so a big bin can take a minute. Pick the one you need."/>
+
+                            <TextBox x:Name="ChooserSearchBox" Margin="0,20,0,0" Width="420" HorizontalAlignment="Left"
+                                     Style="{StaticResource Input.Search}" Tag="Search sites or paste a URL"
+                                     Text="{Binding SiteQuery, UpdateSourceTrigger=PropertyChanged}">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Return" Command="{Binding SubmitSiteQueryCommand}"/>
+                                </TextBox.InputBindings>
+                            </TextBox>
+
+                            <!-- Recent -->
+                            <StackPanel Visibility="{Binding ShowRecentSitesInList, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="Recent" Margin="2,22,0,8" FontSize="12.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource Brush.TextSecondary}"/>
+                                <Border Padding="6" CornerRadius="12" BorderThickness="1"
+                                        Background="{StaticResource Brush.Surface}" BorderBrush="{StaticResource Brush.Border}">
+                                    <ItemsControl ItemsSource="{Binding RecentSites}" ItemTemplate="{StaticResource RecentSiteRow}" Focusable="False"/>
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Followed sites, or search results -->
+                            <TextBlock Text="{Binding SiteListHeading}" Margin="2,22,0,8" FontSize="12.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource Brush.TextSecondary}"/>
+                            <Border Padding="6" CornerRadius="12" BorderThickness="1"
+                                    Background="{StaticResource Brush.Surface}" BorderBrush="{StaticResource Brush.Border}">
+                                <StackPanel>
+                                    <TextBlock Text="Searching…" Margin="10,10" FontSize="12.5"
+                                               Foreground="{StaticResource Brush.TextTertiary}"
+                                               Visibility="{Binding IsSearchingSites, Converter={StaticResource BoolToVis}}"/>
+                                    <TextBlock Text="{Binding SiteSearchMessage}" Margin="10,10" FontSize="12.5" TextWrapping="Wrap"
+                                               Foreground="{StaticResource Brush.TextSecondary}"
+                                               Visibility="{Binding HasSiteSearchMessage, Converter={StaticResource BoolToVis}}"/>
+                                    <ItemsControl ItemsSource="{Binding SiteResults}" ItemTemplate="{StaticResource SiteResultRow}" Focusable="False"/>
+                                </StackPanel>
+                            </Border>
+
+                            <CheckBox Style="{StaticResource Check.Labeled}" Margin="0,16,0,0" HorizontalAlignment="Left"
+                                      IsChecked="{Binding ReopenLastSite}">
+                                <TextBlock Foreground="{StaticResource Brush.TextSecondary}"
+                                           Text="Skip this screen and open the last site when Recyclr starts"/>
+                            </CheckBox>
+                        </StackPanel>
+                    </ScrollViewer>
                 </Grid>
 
                 <!-- ======================================================= Settings page -->

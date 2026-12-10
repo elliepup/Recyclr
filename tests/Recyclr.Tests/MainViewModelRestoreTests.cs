@@ -25,7 +25,7 @@ public sealed class MainViewModelRestoreTests : IDisposable
     private async Task<(MainViewModel Vm, RestoreHistory History)> OpenAsync(FakeService service)
     {
         var history = new RestoreHistory(_historyRoot);
-        var vm = new MainViewModel(service, new AppState { LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, history);
+        var vm = new MainViewModel(service, new AppState { ReopenLastSite = true, LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, history);
         vm.Start();
         await vm.Initialization;
         Assert.Equal(Phase.Ready, vm.Phase);
@@ -181,7 +181,7 @@ public sealed class MainViewModelRestoreTests : IDisposable
         var settingsPath = Path.Combine(_historyRoot, "settings.json");
         var settings = new SettingsViewModel(UserSettings.Load(settingsPath), new AppConfig(), new AppConfig());
         var vm = new MainViewModel(new FakeService(TestData.Items(50)),
-            new AppState { LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, new RestoreHistory(_historyRoot), settings);
+            new AppState { ReopenLastSite = true, LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, new RestoreHistory(_historyRoot), settings);
         vm.Start();
         await vm.Initialization;
         Assert.False(vm.HasEvent);
@@ -211,7 +211,7 @@ public sealed class MainViewModelRestoreTests : IDisposable
         {
             SignInError = new Exception("AADSTS700016: Application with identifier 'x' was not found."),
         };
-        var vm = new MainViewModel(service, new AppState { LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
+        var vm = new MainViewModel(service, new AppState { ReopenLastSite = true, LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
         vm.Start();
         await vm.Initialization;
 
@@ -228,7 +228,7 @@ public sealed class MainViewModelRestoreTests : IDisposable
     public void Other_sign_in_errors_offer_a_retry() => Ui.Run(async () =>
     {
         var service = new FakeService(TestData.Items(1)) { SignInError = new Exception("The operation has timed out.") };
-        var vm = new MainViewModel(service, new AppState { LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
+        var vm = new MainViewModel(service, new AppState { ReopenLastSite = true, LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
         vm.Start();
         await vm.Initialization;
 
@@ -396,6 +396,91 @@ public sealed class MainViewModelRestoreTests : IDisposable
         Assert.Equal(["File 1.txt", "File 2.txt", "File 3.txt"], names);
     });
 
+    // ------------------------------------------------------------------ site chooser
+
+    private static AppState WithRecent(params string[] urls)
+    {
+        var state = new AppState();
+        foreach (var url in urls.Reverse()) state.Remember(new SiteInfo(url, url.Split('/')[^1]), new DateTime(2026, 12, 1));
+        return state;
+    }
+
+    [Fact]
+    public void Start_shows_the_site_chooser_and_loads_nothing() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(3));
+        var vm = new MainViewModel(service, WithRecent(SiteUrl), new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+
+        Assert.True(vm.IsSiteChooserVisible);
+        Assert.Equal(0, service.Loads);
+        Assert.Equal([SiteUrl], vm.RecentSites.Select(r => r.Url));
+        Assert.Equal("Choose a site", vm.PageTitle);
+    });
+
+    [Fact]
+    public void Opening_a_site_moves_it_to_the_top_and_records_its_size() => Ui.Run(async () =>
+    {
+        const string other = "https://contoso.sharepoint.com/sites/other";
+        var state = WithRecent(other, SiteUrl);
+        var vm = new MainViewModel(new FakeService(TestData.Items(3)), state, new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+
+        await vm.OpenSiteAsync(new SiteInfo(SiteUrl, "Test"));
+
+        Assert.False(vm.IsSiteChooserVisible);
+        Assert.Equal([SiteUrl, other], vm.RecentSites.Select(r => r.Url));
+        Assert.Equal(3, state.RecentSites[0].ItemCount);
+        Assert.StartsWith("3 items  ·  Today", vm.RecentSites[0].DetailText);
+        Assert.Equal(SiteUrl, state.LastSiteUrl);
+    });
+
+    [Fact]
+    public void Recent_sites_are_capped_and_can_be_removed()
+    {
+        var state = new AppState();
+        for (int i = 0; i < 10; i++) state.Remember(new SiteInfo($"https://c/sites/s{i}", $"s{i}"), DateTime.Now);
+        Assert.Equal(AppState.MaxRecentSites, state.RecentSites.Count);
+        Assert.Equal("https://c/sites/s9", state.RecentSites[0].Url);
+
+        state.Forget("https://c/sites/s9");
+        Assert.Equal("https://c/sites/s8", state.LastSiteUrl);
+        Assert.DoesNotContain(state.RecentSites, r => r.Url.EndsWith("s9"));
+    }
+
+    [Fact]
+    public void Followed_sites_already_in_recent_arent_listed_twice() => Ui.Run(async () =>
+    {
+        var vm = new MainViewModel(new FakeService(TestData.Items(1)), WithRecent(SiteUrl), new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+        await Ui.WaitUntil(() => !vm.IsSearchingSites, "followed sites");
+
+        Assert.DoesNotContain(vm.SiteResults, s => s.Url == SiteUrl);
+        Assert.Contains(vm.SiteResults, s => s.Url != SiteUrl);
+        Assert.True(vm.ShowRecentSitesInList);
+
+        vm.SiteQuery = "test";
+        Assert.False(vm.ShowRecentSitesInList); // a search replaces the recent list
+    });
+
+    [Fact]
+    public void Reopen_last_site_skips_the_chooser() => Ui.Run(async () =>
+    {
+        var state = WithRecent(SiteUrl);
+        state.ReopenLastSite = true;
+        var service = new FakeService(TestData.Items(2));
+        var vm = new MainViewModel(service, state, new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+
+        Assert.False(vm.IsSiteChooserVisible);
+        Assert.Equal(1, service.Loads);
+        Assert.Equal(2, vm.TotalCount);
+    });
+
     [Fact]
     public void Nav_switches_one_page_at_a_time() => Ui.Run(async () =>
     {
@@ -461,12 +546,25 @@ internal sealed class FakeService(List<RecycleItem> bin) : IRecycleBinService
 
     public Task SignOutAsync() => Task.CompletedTask;
 
+    /// <summary>Two followed sites: the test site and one other.</summary>
     public Task<IReadOnlyList<SiteInfo>> FindSitesAsync(string query, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<SiteInfo>>([]);
+        Task.FromResult<IReadOnlyList<SiteInfo>>(
+            [new("https://contoso.sharepoint.com/sites/test", "Test"), new("https://contoso.sharepoint.com/sites/hr", "HR")]);
 
     public Task<SiteInfo> ResolveSiteAsync(string url, CancellationToken ct) => Task.FromResult(new SiteInfo(url, "Test"));
 
+    public int Loads { get; private set; }
+
     public Task<RecycleBinSnapshot> LoadAsync(SiteInfo site, IProgress<int>? progress, CancellationToken ct) =>
+        LoadCounted();
+
+    private Task<RecycleBinSnapshot> LoadCounted()
+    {
+        Loads++;
+        return LoadCore();
+    }
+
+    private Task<RecycleBinSnapshot> LoadCore() =>
         Task.FromResult(new RecycleBinSnapshot(bin.ToList(), IsSiteAdmin: true));
 
     public async Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, bool keepBoth, CancellationToken ct)

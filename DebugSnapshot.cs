@@ -23,6 +23,15 @@ internal static class DebugSnapshot
         {
             var vm = (MainViewModel)window.DataContext;
             await vm.Initialization;
+
+            // Start screen: pick a site (the sample Finance site) before anything loads.
+            if (vm.IsSiteChooserVisible)
+            {
+                await Task.Delay(600);
+                Save(window, Path.Combine(dir, "0-site-chooser.png"));
+                var finance = vm.RecentSites.Select(r => r.Site).Concat(vm.SiteResults).First(s => s.Title == "Finance");
+                await vm.OpenSiteAsync(finance);
+            }
             await Task.Delay(500);
             Save(window, Path.Combine(dir, "1-idle.png"));
 

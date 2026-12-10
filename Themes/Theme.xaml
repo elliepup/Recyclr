@@ -362,6 +362,44 @@
         </Setter>
     </Style>
 
+    <!-- The same box with its label beside it; clicking the label toggles it -->
+    <Style x:Key="Check.Labeled" TargetType="CheckBox">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="CheckBox">
+                    <StackPanel Orientation="Horizontal" Background="Transparent">
+                    <Grid Width="28" Height="28">
+                        <Border x:Name="Box" Width="16" Height="16" CornerRadius="4.5" BorderThickness="1"
+                                BorderBrush="{StaticResource Brush.CheckBorder}"
+                                Background="{StaticResource Brush.Surface}"/>
+                        <TextBlock x:Name="Glyph" FontFamily="{StaticResource Font.Icons}" FontSize="10"
+                                   Foreground="White" Text="&#xE73E;" Opacity="0"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                    <ContentPresenter VerticalAlignment="Center" Margin="4,0,0,0"/>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Brush.TextTertiary}"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{StaticResource Brush.Accent}"/>
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
+                            <Setter TargetName="Glyph" Property="Opacity" Value="1"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="{x:Null}">
+                            <Setter TargetName="Box" Property="Background" Value="{StaticResource Brush.Accent}"/>
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Brush.Accent}"/>
+                            <Setter TargetName="Glyph" Property="Opacity" Value="1"/>
+                            <Setter TargetName="Glyph" Property="Text" Value="&#xE738;"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- ============================================================
          Search input
          ============================================================ -->
