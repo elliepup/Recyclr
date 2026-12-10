@@ -247,7 +247,7 @@
                                FontWeight="SemiBold" Foreground="{StaticResource Brush.TextTertiary}"/>
 
                     <StackPanel DockPanel.Dock="Top">
-                        <RadioButton Style="{StaticResource Nav}" GroupName="Nav" IsChecked="True">
+                        <RadioButton Style="{StaticResource Nav}" GroupName="Nav" IsChecked="{Binding IsBinPage}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="26"/>
@@ -279,7 +279,7 @@
                                 </Border>
                             </Grid>
                         </RadioButton>
-                        <RadioButton Style="{StaticResource Nav}" GroupName="Nav">
+                        <RadioButton Style="{StaticResource Nav}" GroupName="Nav" IsChecked="{Binding IsHistoryPage}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="26"/>
@@ -348,7 +348,7 @@
                 <!-- Caption: breadcrumb + window controls -->
                 <TextBlock Margin="32,6,0,0" VerticalAlignment="Center" FontSize="12"
                            Foreground="{StaticResource Brush.TextTertiary}">
-                    <Run Text="{Binding SiteTitle, Mode=OneWay}"/><Run Text="   /   " Foreground="{StaticResource Brush.BorderStrong}"/><Run Text="Recycle bin" Foreground="{StaticResource Brush.TextSecondary}"/>
+                    <Run Text="{Binding SiteTitle, Mode=OneWay}"/><Run Text="   /   " Foreground="{StaticResource Brush.BorderStrong}"/><Run Text="{Binding PageTitle, Mode=OneWay}" Foreground="{StaticResource Brush.TextSecondary}"/>
                 </TextBlock>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
                     <Button Style="{StaticResource Btn.Caption}" Click="Minimize_Click" Content="&#xE921;"/>
@@ -562,6 +562,124 @@
                     <TextBlock Grid.Column="4" Text="{Binding ResultSummary}" HorizontalAlignment="Right"
                                VerticalAlignment="Center" FontSize="12.5" Typography.NumeralAlignment="Tabular"
                                Foreground="{StaticResource Brush.TextTertiary}"/>
+                </Grid>
+
+                <!-- ======================================================= Restore history page -->
+                <!-- Covers the bin view (rows 1-4) rather than rearranging it -->
+                <Grid Grid.Row="1" Grid.RowSpan="4" Background="{StaticResource Brush.Canvas}" Panel.ZIndex="10"
+                      Visibility="{Binding IsHistoryPage, Converter={StaticResource BoolToVis}}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Margin="32,14,32,16">
+                        <TextBlock Text="Restore history" FontFamily="{StaticResource Font.Display}" FontSize="26"
+                                   FontWeight="SemiBold"/>
+                        <TextBlock Margin="0,4,0,0" Text="{Binding HistoryNote}" TextWrapping="Wrap"
+                                   Foreground="{StaticResource Brush.TextTertiary}"/>
+                        <TextBlock Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap" Text="{Binding HistoryError}"
+                                   Foreground="{StaticResource Brush.WarnBody}"
+                                   Visibility="{Binding HasHistoryError, Converter={StaticResource BoolToVis}}"/>
+                    </StackPanel>
+
+                    <Border Grid.Row="1" Margin="32,0,32,24" CornerRadius="12" BorderThickness="1" VerticalAlignment="Top"
+                            Background="{StaticResource Brush.Surface}" BorderBrush="{StaticResource Brush.Border}">
+                        <Grid>
+                            <!-- Empty -->
+                            <StackPanel Margin="24,40" HorizontalAlignment="Center">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasHistory}" Value="False">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="No restores yet" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                <TextBlock Margin="0,4,0,0" Text="Restores you run on this site will be listed here."
+                                           Foreground="{StaticResource Brush.TextTertiary}" HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                          Visibility="{Binding HasHistory, Converter={StaticResource BoolToVis}}">
+                                <ItemsControl ItemsSource="{Binding HistoryRuns}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{StaticResource Brush.BorderSoft}" BorderThickness="0,0,0,1"
+                                                    Padding="18,12">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="200"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <!-- Outcome dot: green when everything came back -->
+                                                    <Border Width="20" Height="20" CornerRadius="10" VerticalAlignment="Center">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="{StaticResource Brush.Success}"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HadProblems}" Value="True">
+                                                                        <Setter Property="Background" Value="{StaticResource Brush.Warn}"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <Grid>
+                                                            <TextBlock Text="&#xE73E;" FontSize="10" Foreground="White"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding HadProblems}" Value="True">
+                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                            <TextBlock Text="!" FontSize="12" FontWeight="Bold" Foreground="White"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                       Visibility="{Binding HadProblems, Converter={StaticResource BoolToVis}}"/>
+                                                        </Grid>
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
+                                                        <TextBlock FontWeight="SemiBold" Typography.NumeralAlignment="Tabular">
+                                                            <Run Text="{Binding ResultText, Mode=OneWay}"/><Run Text="  ·  " Foreground="{StaticResource Brush.TextTertiary}" FontWeight="Normal"/><Run Text="{Binding Requested, Mode=OneWay, StringFormat={}{0:N0} items}" FontWeight="Normal"/>
+                                                        </TextBlock>
+                                                        <TextBlock Margin="0,2,0,0" FontSize="12" Text="{Binding DetailText}"
+                                                                   TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"
+                                                                   Foreground="{StaticResource Brush.TextTertiary}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding WhenText}" Typography.NumeralAlignment="Tabular"
+                                                                   Foreground="{StaticResource Brush.TextSecondary}"/>
+                                                        <TextBlock Margin="0,2,0,0" FontSize="12" TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{StaticResource Brush.TextTertiary}"
+                                                                   ToolTip="{Binding RestoredByUsername}">
+                                                            <Run Text="{Binding RestoredBy, Mode=OneWay}"/><Run Text="  ·  "/><Run Text="{Binding DurationText, Mode=OneWay}"/>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                    <Button Grid.Column="3" Style="{StaticResource Btn}" VerticalAlignment="Center"
+                                                            ToolTip="Save every item in this restore and what happened to it as a CSV file"
+                                                            Command="{Binding DataContext.ExportRunCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            CommandParameter="{Binding}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE896;" FontSize="12" Margin="0,0,8,0"/>
+                                                            <TextBlock Text="Export"/>
+                                                        </StackPanel>
+                                                    </Button>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
                 </Grid>
 
                 <!-- List -->

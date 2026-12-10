@@ -28,6 +28,44 @@ public static class CsvExporter
         }
     }
 
+    private static readonly string[] RunHeader =
+    [
+        "Outcome", "Error", "Name", "Original location", "Deleted by", "Deleted by email", "Deleted",
+        "Recycle bin ID", "Restored by", "Restore started",
+    ];
+
+    /// <summary>One restore run from the history, one row per item with its outcome.</summary>
+    public static async Task WriteRunAsync(string path, RestoreRun run, IEnumerable<RestoreRunItem> items, CancellationToken ct = default)
+    {
+        await using var writer = new StreamWriter(path, append: false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        await writer.WriteLineAsync(Row(RunHeader));
+        var by = string.IsNullOrEmpty(run.RestoredByUsername) ? run.RestoredBy : $"{run.RestoredBy} <{run.RestoredByUsername}>";
+        var started = run.Started.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        foreach (var i in items)
+        {
+            ct.ThrowIfCancellationRequested();
+            await writer.WriteLineAsync(Row(
+            [
+                i.Outcome switch
+                {
+                    RestoreOutcome.Restored => run.KeepBoth ? "Restored (kept both)" : "Restored",
+                    RestoreOutcome.NameConflict => "Name conflict",
+                    RestoreOutcome.Failed => "Failed",
+                    _ => "Not restored",
+                },
+                i.Error ?? "",
+                i.Name,
+                i.Location,
+                i.DeletedBy,
+                i.DeletedByEmail,
+                i.DeletedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                i.Id,
+                by,
+                started,
+            ]));
+        }
+    }
+
     internal static string[] Fields(string siteUrl, RecycleItem item) =>
     [
         item.Name,

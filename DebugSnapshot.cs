@@ -71,6 +71,18 @@ internal static class DebugSnapshot
             await Task.Delay(800);
             Save(window, Path.Combine(dir, "8-cancelled.png"));
 
+            // Restore history: every run above, newest first; export the latest one.
+            await Task.Delay(500);
+            vm.IsHistoryPage = true;
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "9-history.png"));
+            if (vm.HistoryRuns.Count > 0)
+            {
+                vm.PickExportPath = _ => Path.Combine(dir, "run.csv");
+                vm.ExportRunCommand.Execute(vm.HistoryRuns[0]);
+                await Task.Delay(800);
+            }
+
             window.Close();
         };
     }

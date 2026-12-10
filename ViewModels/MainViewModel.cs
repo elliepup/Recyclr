@@ -38,6 +38,7 @@ public sealed class MainViewModel : ObservableObject
     {
         _service = service;
         _state = state;
+        _history = new RestoreHistory(service.IsDemo);
 
         _items = [];
         _view = CreateView(_items);
@@ -61,6 +62,7 @@ public sealed class MainViewModel : ObservableObject
         OpenPersonPickerCommand = new RelayCommand(OpenPersonPicker, () => Phase == Phase.Ready);
         PickPersonCommand = new RelayCommand<PersonOption>(PickPerson);
         SubmitPersonQueryCommand = new RelayCommand(() => { if (PersonResults.FirstOrDefault() is { } p) PickPerson(p); });
+        ExportRunCommand = new RelayCommand<RestoreRun>(r => _ = ExportRunAsync(r));
         ExportCommand = new RelayCommand(() => _ = ExportAsync(), () => Phase == Phase.Ready && FilteredCount > 0 && !IsRestoring);
         RefreshCommand = new RelayCommand(() => _ = LoadAsync(), () => CurrentSite is not null && !IsRestoring && Phase != Phase.Loading);
         StatusActionCommand = new RelayCommand(StatusAction);
@@ -89,6 +91,7 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand SkipConflictsCommand { get; }
     public RelayCommand CancelRestoreCommand { get; }
     public RelayCommand ExportCommand { get; }
+    public RelayCommand<RestoreRun> ExportRunCommand { get; }
     public RelayCommand OpenPersonPickerCommand { get; }
     public RelayCommand<PersonOption> PickPersonCommand { get; }
     public RelayCommand SubmitPersonQueryCommand { get; }
@@ -289,6 +292,7 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(SiteTitle));
             OnPropertyChanged(nameof(SiteHost));
             OnPropertyChanged(nameof(SiteInitial));
+            if (_isHistoryPage) ReloadHistory();
         }
     }
 
@@ -660,6 +664,93 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(AllMatchingSelected));
     }
 
+    // ---------------------------------------------------------------- pages
+
+    private bool _isHistoryPage;
+    public bool IsHistoryPage
+    {
+        get => _isHistoryPage;
+        set
+        {
+            if (!value || _isHistoryPage) return;
+            ShowPage(history: true);
+        }
+    }
+    public bool IsBinPage
+    {
+        get => !_isHistoryPage;
+        set
+        {
+            if (!value || !_isHistoryPage) return;
+            ShowPage(history: false);
+        }
+    }
+
+    public string PageTitle => _isHistoryPage ? "Restore history" : "Recycle bin";
+
+    private void ShowPage(bool history)
+    {
+        _isHistoryPage = history;
+        OnPropertyChanged(nameof(IsHistoryPage));
+        OnPropertyChanged(nameof(IsBinPage));
+        OnPropertyChanged(nameof(PageTitle));
+        if (history) ReloadHistory();
+    }
+
+    // ---------------------------------------------------------------- restore history
+
+    private readonly RestoreHistory _history;
+
+    public ObservableCollection<RestoreRun> HistoryRuns { get; } = [];
+    public bool HasHistory => HistoryRuns.Count > 0;
+
+    public string HistoryNote => CurrentSite is null ? ""
+        : $"Restores run with Recyclr on this computer for {CurrentSite.Title}. SharePoint doesn't keep a record of restores, so this is the only one.";
+
+    private string? _historyError;
+    public string? HistoryError
+    {
+        get => _historyError;
+        private set { if (Set(ref _historyError, value)) OnPropertyChanged(nameof(HasHistoryError)); }
+    }
+    public bool HasHistoryError => _historyError is not null;
+
+    private void ReloadHistory()
+    {
+        HistoryRuns.Clear();
+        if (CurrentSite is { } site)
+        {
+            try
+            {
+                foreach (var run in _history.Load(site.Url)) HistoryRuns.Add(run);
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                HistoryError = $"Couldn't read the history: {ex.Message}";
+            }
+        }
+        OnPropertyChanged(nameof(HasHistory));
+        OnPropertyChanged(nameof(HistoryNote));
+    }
+
+    private async Task ExportRunAsync(RestoreRun? run)
+    {
+        if (run is null || PickExportPath is null) return;
+        var suggested = $"Restore - {run.SiteTitle} - {run.Started:yyyy-MM-dd HHmm}.csv";
+        suggested = string.Concat(suggested.Split(System.IO.Path.GetInvalidFileNameChars()));
+        if (PickExportPath(suggested) is not { } path) return;
+        try
+        {
+            var items = await _history.LoadItemsAsync(run);
+            await CsvExporter.WriteRunAsync(path, run, items);
+            ShowNotice($"Exported {items.Count:N0} items", System.IO.Path.GetFileName(path), isError: false);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            ShowNotice("Couldn't export", ex.Message, isError: true);
+        }
+    }
+
     // ---------------------------------------------------------------- export
 
     /// <summary>Set by the window: shows a save dialog for the suggested file name, returns the path or null.</summary>
@@ -856,7 +947,9 @@ public sealed class MainViewModel : ObservableObject
         int batches = (int)Math.Ceiling(queue.Count / (double)BatchSize);
         int processed = 0, restored = 0;
         var failures = new List<RestoreFailure>();
+        var restoredItems = new List<RecycleItem>();
         string? stoppedBecause = null;
+        var started = DateTime.Now;
 
         _toastTimer.Stop();
         _cancelRequested = false;
@@ -888,6 +981,7 @@ public sealed class MainViewModel : ObservableObject
                     Items.Remove(item);
                 }
                 restored += result.Restored.Count;
+                restoredItems.AddRange(result.Restored);
                 failures.AddRange(result.Failed);
             }
             catch (Exception ex)
@@ -907,6 +1001,9 @@ public sealed class MainViewModel : ObservableObject
         _cancelRequested = false;
         OnPropertyChanged(nameof(IsCancelling));
         RestoreDone = true;
+
+        var notReached = cancelled || stoppedBecause is not null ? queue.Skip(processed).ToList() : [];
+        _ = RecordRunAsync(site, keepBoth, started, queue.Count, restoredItems, failures, notReached, cancelled, stoppedBecause);
 
         if (cancelled)
         {
@@ -961,6 +1058,50 @@ public sealed class MainViewModel : ObservableObject
             RestoreDetail = string.Join(" ", parts);
         }
         FinishRestore();
+    }
+
+    private async Task RecordRunAsync(
+        SiteInfo site, bool keepBoth, DateTime started, int requested, List<RecycleItem> restoredItems,
+        List<RestoreFailure> failures, List<RecycleItem> notReached, bool cancelled, string? stoppedBecause)
+    {
+        var notReachedSet = notReached.ToHashSet();
+        var items = new List<RestoreRunItem>(requested);
+        foreach (var i in restoredItems) items.Add(RunItem(i, RestoreOutcome.Restored, null));
+        foreach (var f in failures.Where(f => !notReachedSet.Contains(f.Item)))
+            items.Add(RunItem(f.Item, f.IsNameConflict ? RestoreOutcome.NameConflict : RestoreOutcome.Failed, f.Message));
+        foreach (var i in notReached)
+            items.Add(RunItem(i, RestoreOutcome.NotRestored, cancelled ? "Cancelled before this item's batch" : stoppedBecause));
+
+        var run = new RestoreRun
+        {
+            SiteUrl = site.Url,
+            SiteTitle = site.Title,
+            RestoredBy = _account?.Name ?? "",
+            RestoredByUsername = _account?.Username ?? "",
+            Started = started,
+            Finished = DateTime.Now,
+            KeepBoth = keepBoth,
+            Requested = requested,
+            Restored = items.Count(i => i.Outcome == RestoreOutcome.Restored),
+            Conflicts = items.Count(i => i.Outcome == RestoreOutcome.NameConflict),
+            Failed = items.Count(i => i.Outcome == RestoreOutcome.Failed),
+            NotRestored = items.Count(i => i.Outcome == RestoreOutcome.NotRestored),
+            Cancelled = cancelled,
+            StoppedBecause = stoppedBecause,
+        };
+        try
+        {
+            await _history.SaveAsync(run, items);
+            if (CurrentSite?.Url == site.Url) ReloadHistory();
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            // The restore itself happened; only the local record is missing.
+            HistoryError = $"This restore couldn't be added to the history: {ex.Message}";
+        }
+
+        static RestoreRunItem RunItem(RecycleItem i, RestoreOutcome outcome, string? error) =>
+            new(i.Id, i.Name, i.Location, i.DeletedBy.Name, i.DeletedByEmail, i.DeletedAt, outcome, error);
     }
 
     private void FinishRestore()
