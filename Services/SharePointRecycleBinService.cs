@@ -105,9 +105,11 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
 
     public async Task<RecycleBinSnapshot> LoadAsync(SiteInfo site, IProgress<int>? progress, CancellationToken ct)
     {
-        var isAdmin = await IsSiteAdminAsync(site, ct);
-        var scope = isAdmin ? "site" : "web";
-        _scopeBySite[site.Url] = scope;
+        // Site collection admins read the site collection's bin: both stages, every subsite.
+        // Try it rather than asking: currentuser.IsSiteAdmin is false for admins who get the
+        // right through a Microsoft 365 group's owners, though SharePoint lets them in. Anyone
+        // else is refused, and reads the site's own bin (first stage only).
+        var scope = "site";
 
         var sitePath = new Uri(site.Url).AbsolutePath.TrimEnd('/');
         var items = new List<RecycleItem>();
@@ -117,6 +119,12 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
         while (true)
         {
             using var response = await SharePointSendAsync(site, HttpMethod.Get, PageUrl(scope, pagingInfo), null, ct);
+            if (scope == "site" && items.Count == 0 && response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
+            {
+                Log.Info($"No access to the site collection recycle bin of {site.Url}; reading the site's bin (first stage only)");
+                scope = "web";
+                continue;
+            }
             if (!response.IsSuccessStatusCode) throw await ErrorFromAsync(response, ct);
             var page = await response.Content.ReadFromJsonAsync<ODataPage<SpRecycleBinItem>>(Json, ct)
                        ?? new ODataPage<SpRecycleBinItem>();
@@ -135,8 +143,9 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
             pagingInfo = NextPagingInfo(page.Value[^1]);
         }
 
+        _scopeBySite[site.Url] = scope;
         items.Sort((a, b) => b.DeletedAt.CompareTo(a.DeletedAt));
-        return new RecycleBinSnapshot(items, isAdmin);
+        return new RecycleBinSnapshot(items, IsSiteAdmin: scope == "site");
     }
 
     // orderBy=0 (default), itemState=0 (both stages). pagingInfo is built from the previous
@@ -201,14 +210,6 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
     {
         using var response = await SharePointSendAsync(site, HttpMethod.Get, $"_api/{scope}/RecycleBin('{id}')", null, ct);
         return response.StatusCode != HttpStatusCode.NotFound;
-    }
-
-    private async Task<bool> IsSiteAdminAsync(SiteInfo site, CancellationToken ct)
-    {
-        using var response = await SharePointSendAsync(site, HttpMethod.Get, "_api/web/currentuser?$select=IsSiteAdmin", null, ct);
-        if (!response.IsSuccessStatusCode) throw await ErrorFromAsync(response, ct);
-        var user = await response.Content.ReadFromJsonAsync<SpUser>(Json, ct);
-        return user?.IsSiteAdmin ?? false;
     }
 
     internal static RecycleItem Map(SpRecycleBinItem raw, string sitePath)
@@ -321,11 +322,6 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
     {
         public string? WebUrl { get; set; }
         public string? DisplayName { get; set; }
-    }
-
-    private sealed class SpUser
-    {
-        public bool IsSiteAdmin { get; set; }
     }
 
     internal sealed class SpRecycleBinItem

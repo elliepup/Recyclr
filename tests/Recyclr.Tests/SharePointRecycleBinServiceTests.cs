@@ -178,15 +178,41 @@ public class SharePointRecycleBinServiceTests
     }
 
     [Fact]
-    public async Task Members_load_the_web_bin()
+    public async Task Members_are_refused_the_site_collection_bin_and_load_the_web_bin()
     {
+        var handler = new FakeHandler(r => r.Url.Contains("/_api/site/")
+            ? FakeHandler.SharePointError(HttpStatusCode.Forbidden, "Access denied.", "-2147024891, System.UnauthorizedAccessException")
+            : FakeHandler.Json(Page([1])));
+
+        var snapshot = await Service(handler).LoadAsync(Site, null, CancellationToken.None);
+
+        Assert.False(snapshot.IsSiteAdmin);
+        Assert.Single(snapshot.Items);
+        Assert.Contains("/_api/web/GetRecycleBinItems", handler.Requests.Last().Url);
+    }
+
+    [Fact]
+    public async Task Admins_by_group_ownership_still_get_the_site_collection_bin()
+    {
+        // currentuser.IsSiteAdmin says false for Microsoft 365 group owners; it isn't asked.
         var handler = new FakeHandler(r =>
             r.Url.Contains("currentuser") ? CurrentUser(false) : FakeHandler.Json(Page([1])));
 
         var snapshot = await Service(handler).LoadAsync(Site, null, CancellationToken.None);
 
-        Assert.False(snapshot.IsSiteAdmin);
-        Assert.Contains("/_api/web/GetRecycleBinItems", handler.Requests.Last().Url);
+        Assert.True(snapshot.IsSiteAdmin);
+        Assert.DoesNotContain(handler.Requests, r => r.Url.Contains("currentuser"));
+        Assert.All(handler.Requests, r => Assert.Contains("/_api/site/", r.Url));
+    }
+
+    [Fact]
+    public async Task A_refusal_partway_through_is_an_error_not_a_fallback()
+    {
+        var handler = new FakeHandler(r => r.Url.Contains("@p=''")
+            ? FakeHandler.Json(Page(Enumerable.Range(1, 5000)))
+            : FakeHandler.SharePointError(HttpStatusCode.Forbidden, "Access denied."));
+
+        await Assert.ThrowsAsync<ServiceException>(() => Service(handler).LoadAsync(Site, null, CancellationToken.None));
     }
 
     [Fact]
