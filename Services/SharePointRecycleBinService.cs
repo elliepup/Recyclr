@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -123,7 +124,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
             var pagingInfo = "";
             while (true)
             {
-                using var response = await SharePointSendAsync(site, HttpMethod.Get, PageUrl(scope, pagingInfo, stage), null, ct);
+                using var response = await GetWithRetryAsync(site, PageUrl(scope, pagingInfo, stage), ct);
                 if (scope == "site" && stage == FirstStage && pagingInfo.Length == 0
                     && response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
                 {
@@ -157,6 +158,44 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
     }
 
     internal const int FirstStage = 1, SecondStage = 2;
+
+    // A page of 5,000 items is a download of several MB, and SharePoint Online (or a proxy on the
+    // way) sometimes drops the connection partway through, more often when the site is busy. Pages
+    // are only read, so retrying one is safe; what was already loaded is kept.
+    internal const int MaxLoadAttempts = 4;
+    /// <summary>Wait before retry n is n times this. Tests set it to zero.</summary>
+    internal TimeSpan RetryDelayUnit { get; set; } = TimeSpan.FromSeconds(3);
+
+    private async Task<HttpResponseMessage> GetWithRetryAsync(SiteInfo site, string relativeUrl, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await SharePointSendAsync(site, HttpMethod.Get, relativeUrl, null, ct);
+            }
+            catch (Exception ex) when (attempt < MaxLoadAttempts && IsDroppedConnection(ex, ct))
+            {
+                var delay = RetryDelayUnit * attempt;
+                Log.Warn($"Connection dropped reading the recycle bin of {site.Url} ({Log.Describe(ex)}); " +
+                         $"retrying in {delay.TotalSeconds:0}s, attempt {attempt + 1} of {MaxLoadAttempts}");
+                await Task.Delay(delay, ct);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The network failed rather than SharePoint answering: a reset or closed connection, or the
+    /// request timing out. Not the user cancelling, and not an HTTP error status (those are answers).
+    /// </summary>
+    internal static bool IsDroppedConnection(Exception ex, CancellationToken ct) =>
+        !ct.IsCancellationRequested && ex switch
+        {
+            HttpRequestException { StatusCode: null } => true,
+            IOException => true,
+            TaskCanceledException => true, // HttpClient's own timeout
+            _ => false,
+        };
 
     // orderBy=0 (default); itemState 1 = first stage, 2 = second stage. pagingInfo is built from
     // the previous page's last item, the same format PnP PowerShell uses; empty for the first page.

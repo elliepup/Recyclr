@@ -239,6 +239,10 @@ public sealed class MainViewModel : ObservableObject
             SetStatus(Phase.Error, "Recyclr isn't set up correctly", explanation, "Check connection settings");
             _statusOpensSettings = true;
         }
+        else if (SharePointRecycleBinService.IsDroppedConnection(ex, CancellationToken.None))
+            SetStatus(Phase.Error, title,
+                $"The connection to SharePoint kept dropping (tried {SharePointRecycleBinService.MaxLoadAttempts} times). " +
+                "This happens now and then, more often when the site is busy. Try again in a minute.", "Try again");
         else SetStatus(Phase.Error, title, ex.Message, "Try again");
     }
 

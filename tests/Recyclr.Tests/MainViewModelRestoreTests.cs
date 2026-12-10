@@ -225,6 +225,21 @@ public sealed class MainViewModelRestoreTests : IDisposable
     });
 
     [Fact]
+    public void A_dropped_connection_is_explained_in_plain_words() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(1))
+        {
+            SignInError = new System.Net.Http.HttpRequestException("Error while copying content to a stream.", new IOException("forcibly closed")),
+        };
+        var vm = new MainViewModel(service, new AppState { LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+
+        Assert.Contains("connection to SharePoint kept dropping", vm.StatusDetail);
+        Assert.Equal("Try again", vm.StatusActionText);
+    });
+
+    [Fact]
     public void Other_sign_in_errors_offer_a_retry() => Ui.Run(async () =>
     {
         var service = new FakeService(TestData.Items(1)) { SignInError = new Exception("The operation has timed out.") };
