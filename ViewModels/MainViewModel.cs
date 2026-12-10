@@ -34,11 +34,18 @@ public sealed class MainViewModel : ObservableObject
     private int _selectedCount;
     private long _selectedBytes;
 
-    public MainViewModel(IRecycleBinService service, AppState state, RestoreHistory? history = null)
+    /// <param name="setup">Show the first-run setup screen instead of signing in.</param>
+    public MainViewModel(IRecycleBinService service, AppState state, RestoreHistory? history = null,
+                         SettingsViewModel? settings = null, bool setup = false)
     {
+        IsSetup = setup;
         _service = service;
         _state = state;
         _history = history ?? new RestoreHistory(service.IsDemo);
+        Settings = settings ?? new SettingsViewModel(new UserSettings(), new AppConfig(), new AppConfig());
+        _detector = Settings.Detector;
+        Settings.CanReconnect = () => !IsRestoring;
+        Settings.DetectorChanged += options => { _detector = options; DetectEvent(); };
 
         _items = [];
         _view = CreateView(_items);
@@ -75,7 +82,16 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>Completes once the first load finishes (or stops for sign-in). Used by the debug snapshot.</summary>
     public Task Initialization { get; private set; } = Task.CompletedTask;
 
-    public void Start() => Initialization = InitializeAsync();
+    public void Start()
+    {
+        if (!IsSetup) Initialization = InitializeAsync();
+    }
+
+    /// <summary>No connection is configured: the setup screen covers the window.</summary>
+    public bool IsSetup { get; }
+
+    /// <summary>On sample data (by choice or RECYCLR_DEMO): a banner says so.</summary>
+    public bool IsSampleData => IsDemo && !IsSetup;
 
     // ---------------------------------------------------------------- commands
 
@@ -141,16 +157,36 @@ public sealed class MainViewModel : ObservableObject
     }
     public bool HasStatusAction => _statusActionText is not null;
 
+    // True when the status panel's button should open Settings (a setup problem) rather than retry.
+    private bool _statusOpensSettings;
+
     private void SetStatus(Phase phase, string title, string detail, string? action = null)
     {
+        _statusOpensSettings = false;
         StatusTitle = title;
         StatusDetail = detail;
         StatusActionText = action;
         Phase = phase;
     }
 
+    /// <summary>A setup problem gets an explanation and a way to Settings; anything else a retry.</summary>
+    private void ShowError(string title, Exception ex)
+    {
+        if (SetupErrors.Explain(ex) is { } explanation)
+        {
+            SetStatus(Phase.Error, "Recyclr isn't set up correctly", explanation, "Check connection settings");
+            _statusOpensSettings = true;
+        }
+        else SetStatus(Phase.Error, title, ex.Message, "Try again");
+    }
+
     private void StatusAction()
     {
+        if (_statusOpensSettings)
+        {
+            IsSettingsPage = true;
+            return;
+        }
         switch (Phase)
         {
             case Phase.SignedOut:
@@ -216,7 +252,7 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            SetStatus(Phase.Error, "Couldn't sign in", ex.Message, "Try again");
+            ShowError("Couldn't sign in", ex);
             return;
         }
         if (Account is null) { ShowSignedOut(); return; }
@@ -232,7 +268,7 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            SetStatus(Phase.Error, "Couldn't sign in", ex.Message, "Try again");
+            ShowError("Couldn't sign in", ex);
             return;
         }
         if (Account is null) { ShowSignedOut(); return; }
@@ -292,7 +328,7 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(SiteTitle));
             OnPropertyChanged(nameof(SiteHost));
             OnPropertyChanged(nameof(SiteInitial));
-            if (_isHistoryPage) ReloadHistory();
+            if (IsHistoryPage) ReloadHistory();
         }
     }
 
@@ -425,7 +461,7 @@ public sealed class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             if (cts.IsCancellationRequested) return;
-            SetStatus(Phase.Error, "Couldn't load the recycle bin", ex.Message, "Try again");
+            ShowError("Couldn't load the recycle bin", ex);
         }
     }
 
@@ -456,13 +492,8 @@ public sealed class MainViewModel : ObservableObject
         if (_personFilter is not null && _items.Count > 0 && !_items.Any(i => i.DeletedBy == _personFilter)) SetPersonFilter(null);
         View = CreateView(_items);
 
-        _event = DeletionEventDetector.Detect(_items, Format.Now);
-        foreach (var i in _items) i.IsFromEvent = false;
-        if (_event is not null) foreach (var i in _event.Items) i.IsFromEvent = true;
+        DetectEvent();
         _eventDismissed = false;
-        _eventOnly = false;
-        OnPropertyChanged(nameof(EventOnly));
-        RaiseEventChanged();
 
         _selectedCount = 0;
         _selectedBytes = 0;
@@ -474,6 +505,21 @@ public sealed class MainViewModel : ObservableObject
     }
 
     // ---------------------------------------------------------------- event card
+
+    /// <summary>Runs the mass-deletion detector over the current items, and clears the event filter.</summary>
+    private void DetectEvent()
+    {
+        _event = DeletionEventDetector.Detect(_items, Format.Now, _detector);
+        foreach (var i in _items) i.IsFromEvent = false;
+        if (_event is not null) foreach (var i in _event.Items) i.IsFromEvent = true;
+        if (_eventOnly)
+        {
+            _eventOnly = false;
+            OnPropertyChanged(nameof(EventOnly));
+            ApplyFilter();
+        }
+        RaiseEventChanged();
+    }
 
     private DeletionEvent? _event;
     private bool _eventDismissed;
@@ -666,36 +712,38 @@ public sealed class MainViewModel : ObservableObject
 
     // ---------------------------------------------------------------- pages
 
-    private bool _isHistoryPage;
-    public bool IsHistoryPage
-    {
-        get => _isHistoryPage;
-        set
-        {
-            if (!value || _isHistoryPage) return;
-            ShowPage(history: true);
-        }
-    }
-    public bool IsBinPage
-    {
-        get => !_isHistoryPage;
-        set
-        {
-            if (!value || !_isHistoryPage) return;
-            ShowPage(history: false);
-        }
-    }
+    public enum AppPage { Bin, History, Settings }
 
-    public string PageTitle => _isHistoryPage ? "Restore history" : "Recycle bin";
+    private AppPage _page = AppPage.Bin;
 
-    private void ShowPage(bool history)
+    // Two-way bound to the nav radio buttons; only "checked" switches page.
+    public bool IsBinPage { get => _page == AppPage.Bin; set { if (value) ShowPage(AppPage.Bin); } }
+    public bool IsHistoryPage { get => _page == AppPage.History; set { if (value) ShowPage(AppPage.History); } }
+    public bool IsSettingsPage { get => _page == AppPage.Settings; set { if (value) ShowPage(AppPage.Settings); } }
+
+    public string PageTitle => _page switch
     {
-        _isHistoryPage = history;
-        OnPropertyChanged(nameof(IsHistoryPage));
+        AppPage.History => "Restore history",
+        AppPage.Settings => "Settings",
+        _ => "Recycle bin",
+    };
+
+    private void ShowPage(AppPage page)
+    {
+        if (_page == page) return;
+        _page = page;
         OnPropertyChanged(nameof(IsBinPage));
+        OnPropertyChanged(nameof(IsHistoryPage));
+        OnPropertyChanged(nameof(IsSettingsPage));
         OnPropertyChanged(nameof(PageTitle));
-        if (history) ReloadHistory();
+        if (page == AppPage.History) ReloadHistory();
     }
+
+    // ---------------------------------------------------------------- settings
+
+    public SettingsViewModel Settings { get; }
+
+    private DetectorOptions _detector;
 
     // ---------------------------------------------------------------- restore history
 

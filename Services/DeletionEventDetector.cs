@@ -4,29 +4,36 @@ namespace Recyclr.Services;
 
 public sealed record DeletionEvent(IReadOnlyList<RecycleItem> Items, Person Person, DateTime Start, DateTime End, string FolderName);
 
+/// <summary>What counts as a mass deletion. Adjustable in Settings.</summary>
+public sealed record DetectorOptions(int MinItems, int MaxGapMinutes, int LookbackDays)
+{
+    public static readonly DetectorOptions Default = new(MinItems: 100, MaxGapMinutes: 3, LookbackDays: 14);
+
+    public TimeSpan MaxGap => TimeSpan.FromMinutes(MaxGapMinutes);
+    public TimeSpan Lookback => TimeSpan.FromDays(LookbackDays);
+}
+
 /// <summary>
-/// Finds the largest recent burst of deletions by one person: at least <see cref="MinItems"/>
-/// items with no gap longer than <see cref="MaxGap"/>. The recycle bin doesn't say which
-/// client did the deleting, so this is a heuristic, not a record.
+/// Finds the largest recent burst of deletions by one person: at least
+/// <see cref="DetectorOptions.MinItems"/> items with no gap longer than
+/// <see cref="DetectorOptions.MaxGap"/>. The recycle bin doesn't say which client did the
+/// deleting, so this is a heuristic, not a record.
 /// </summary>
 public static class DeletionEventDetector
 {
-    public const int MinItems = 100;
-    public static readonly TimeSpan MaxGap = TimeSpan.FromMinutes(3);
-    public static readonly TimeSpan Lookback = TimeSpan.FromDays(14);
-
-    public static DeletionEvent? Detect(IEnumerable<RecycleItem> items, DateTime now)
+    public static DeletionEvent? Detect(IEnumerable<RecycleItem> items, DateTime now, DetectorOptions? options = null)
     {
+        var o = options ?? DetectorOptions.Default;
         List<RecycleItem>? best = null;
-        foreach (var group in items.Where(i => now - i.DeletedAt <= Lookback).GroupBy(i => i.DeletedBy))
+        foreach (var group in items.Where(i => now - i.DeletedAt <= o.Lookback).GroupBy(i => i.DeletedBy))
         {
             var sorted = group.OrderBy(i => i.DeletedAt).ToList();
             int start = 0;
             for (int k = 1; k <= sorted.Count; k++)
             {
-                if (k < sorted.Count && sorted[k].DeletedAt - sorted[k - 1].DeletedAt <= MaxGap) continue;
+                if (k < sorted.Count && sorted[k].DeletedAt - sorted[k - 1].DeletedAt <= o.MaxGap) continue;
                 int count = k - start;
-                if (count >= MinItems && (best is null || count > best.Count)) best = sorted.GetRange(start, count);
+                if (count >= o.MinItems && (best is null || count > best.Count)) best = sorted.GetRange(start, count);
                 start = k;
             }
         }

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
@@ -15,15 +16,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
-        var config = AppConfig.Load();
-        IRecycleBinService service = config.IsDemo
-            ? new MockRecycleBinService()
-            : new SharePointRecycleBinService(config, () => new WindowInteropHelper(this).Handle);
-        var vm = new MainViewModel(service, AppState.Load(config.IsDemo));
-        vm.PickExportPath = PickExportPath;
-        DataContext = vm;
+        Connect();
         // Sign-in may open the Windows account broker, which needs our window handle.
-        Loaded += (_, _) => vm.Start();
+        Loaded += (_, _) => ((MainViewModel)DataContext).Start();
         SourceInitialized += (_, _) => UseRoundedCorners();
         StateChanged += (_, _) => OnWindowStateChanged();
 #if DEBUG
@@ -57,6 +52,50 @@ public partial class MainWindow : Window
             OverwritePrompt = true,
         };
         return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+    }
+
+    private enum Mode { Setup, Sample, Live }
+
+#if DEBUG
+    /// <summary>For the debug snapshot: the setup screen without touching any settings.</summary>
+    internal void ShowSetup() => Connect(Mode.Setup);
+#endif
+
+    /// <summary>
+    /// Builds the service and view model from the saved settings, and swaps them in. Called at
+    /// start, and again when the connection settings change, so no restart is needed.
+    /// With no client ID the setup screen shows, unless sample data was asked for.
+    /// </summary>
+    private void Connect(Mode? requested = null)
+    {
+        var defaults = AppConfig.LoadFiles();
+        var userSettings = UserSettings.Load();
+        var config = defaults.With(userSettings);
+        var mode = requested
+                   ?? (Environment.GetEnvironmentVariable("RECYCLR_DEMO") == "1" ? Mode.Sample
+                       : string.IsNullOrWhiteSpace(config.ClientId) ? Mode.Setup : Mode.Live);
+
+        // Sample data pins the clock to its own "now"; real data needs the real one.
+        Format.Clock = () => DateTime.Now;
+        IRecycleBinService service = mode == Mode.Live
+            ? new SharePointRecycleBinService(config, () => new WindowInteropHelper(this).Handle)
+            : new MockRecycleBinService();
+
+        var settings = new SettingsViewModel(userSettings, defaults, config)
+        {
+            RequestReconnect = () => Connect(),
+            RequestSampleData = () => Connect(Mode.Sample),
+            RequestSetup = () => Connect(Mode.Setup),
+            OpenFolder = path => Process.Start("explorer.exe", $"\"{path}\""),
+            OpenUrl = url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }),
+            CopyText = text => Clipboard.SetText(text),
+        };
+        var vm = new MainViewModel(service, AppState.Load(mode != Mode.Live), settings: settings, setup: mode == Mode.Setup)
+        {
+            PickExportPath = PickExportPath,
+        };
+        DataContext = vm;
+        if (IsLoaded) vm.Start();
     }
 
     private void Row_Click(object sender, MouseButtonEventArgs e)

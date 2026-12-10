@@ -172,6 +172,83 @@ public sealed class MainViewModelRestoreTests : IDisposable
     });
 
     [Fact]
+    public void Saving_detector_settings_rechecks_for_a_deletion_event() => Ui.Run(async () =>
+    {
+        // 50 items deleted a second apart: under the default 100, over a threshold of 30.
+        var settingsPath = Path.Combine(_historyRoot, "settings.json");
+        var settings = new SettingsViewModel(UserSettings.Load(settingsPath), new AppConfig(), new AppConfig());
+        var vm = new MainViewModel(new FakeService(TestData.Items(50)),
+            new AppState { LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, new RestoreHistory(_historyRoot), settings);
+        vm.Start();
+        await vm.Initialization;
+        Assert.False(vm.HasEvent);
+
+        settings.MinItems = "30";
+        settings.SaveCommand.Execute(null);
+
+        Assert.True(vm.HasEvent);
+        Assert.Equal(50, vm.EventCount);
+    });
+
+    [Fact]
+    public void The_setup_screen_doesnt_try_to_sign_in() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(1));
+        var vm = new MainViewModel(service, new AppState(), new RestoreHistory(_historyRoot), setup: true);
+        vm.Start();
+        await vm.Initialization;
+        Assert.True(vm.IsSetup);
+        Assert.Equal(0, service.SignIns);
+    });
+
+    [Fact]
+    public void A_setup_problem_points_to_settings_instead_of_retrying() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(1))
+        {
+            SignInError = new Exception("AADSTS700016: Application with identifier 'x' was not found."),
+        };
+        var vm = new MainViewModel(service, new AppState { LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+
+        Assert.Equal("Recyclr isn't set up correctly", vm.StatusTitle);
+        Assert.Equal("Check connection settings", vm.StatusActionText);
+        var tries = service.SignIns;
+
+        vm.StatusActionCommand.Execute(null);
+        Assert.True(vm.IsSettingsPage);
+        Assert.Equal(tries, service.SignIns);
+    });
+
+    [Fact]
+    public void Other_sign_in_errors_offer_a_retry() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(1)) { SignInError = new Exception("The operation has timed out.") };
+        var vm = new MainViewModel(service, new AppState { LastSiteUrl = SiteUrl }, new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+
+        Assert.Equal("Try again", vm.StatusActionText);
+        Assert.Contains("timed out", vm.StatusDetail);
+    });
+
+    [Fact]
+    public void Nav_switches_one_page_at_a_time() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(TestData.Items(1)));
+
+        vm.IsSettingsPage = true;
+        Assert.Equal((false, false, true, "Settings"), (vm.IsBinPage, vm.IsHistoryPage, vm.IsSettingsPage, vm.PageTitle));
+
+        vm.IsHistoryPage = true;
+        Assert.Equal((false, true, false), (vm.IsBinPage, vm.IsHistoryPage, vm.IsSettingsPage));
+
+        vm.IsHistoryPage = false; // a radio button unchecking itself doesn't leave the page
+        Assert.True(vm.IsHistoryPage);
+    });
+
+    [Fact]
     public void The_person_filter_limits_what_gets_restored() => Ui.Run(async () =>
     {
         var items = TestData.Items(4);
@@ -209,8 +286,15 @@ internal sealed class FakeService(List<RecycleItem> bin) : IRecycleBinService
 
     public bool IsDemo => false;
 
-    public Task<AccountInfo?> SignInAsync(bool interactive, CancellationToken ct) =>
-        Task.FromResult<AccountInfo?>(new AccountInfo("Pat Admin", "pat@contoso.com"));
+    public Exception? SignInError { get; init; }
+    public int SignIns { get; private set; }
+
+    public Task<AccountInfo?> SignInAsync(bool interactive, CancellationToken ct)
+    {
+        SignIns++;
+        return SignInError is { } error ? Task.FromException<AccountInfo?>(error)
+            : Task.FromResult<AccountInfo?>(new AccountInfo("Pat Admin", "pat@contoso.com"));
+    }
 
     public Task SignOutAsync() => Task.CompletedTask;
 

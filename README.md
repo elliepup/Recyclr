@@ -5,8 +5,15 @@ Bulk restore for SharePoint Online recycle bins. Runs as the signed-in user
 
 ## Running
 
-With no `ClientId` configured, the app runs on sample data. Set `RECYCLR_DEMO=1`
-to force sample data even when a ClientId is set.
+With no `ClientId` configured, the app opens on a setup screen that walks through
+the app registration below and asks for the client and tenant IDs. It also offers
+*Explore with sample data* for the current session; a banner marks sample data
+so it can't pass for a real tenant. Set `RECYCLR_DEMO=1` to start on sample data
+even when a ClientId is set.
+
+Sign-in errors caused by setup (unknown client ID, missing redirect URI, consent
+not granted, single-tenant app with `organizations`) are explained in plain terms
+with a link to Settings, rather than a bare retry.
 
 To run against a real tenant:
 
@@ -18,7 +25,10 @@ To run against a real tenant:
 3. **API permissions** (all *Delegated*), then *Grant admin consent*:
    - Microsoft Graph: `User.Read`, `Sites.Read.All`
    - SharePoint: `AllSites.Write`
-4. Create `appsettings.Local.json` next to `appsettings.json` (it is git-ignored):
+4. Enter the client and tenant IDs on the setup screen (or later in *Settings*;
+   they're saved in `%LOCALAPPDATA%\Recyclr\settings.json` and changes reconnect
+   without a restart). For development you can instead create
+   `appsettings.Local.json` next to `appsettings.json` (it is git-ignored):
 
    ```json
    { "ClientId": "<client-id>", "Tenant": "<tenant-id>" }
@@ -26,7 +36,7 @@ To run against a real tenant:
 
    `Tenant` defaults to `organizations` (any work account).
 
-Local state (last site, token cache, restore history) lives in `%LOCALAPPDATA%\Recyclr`.
+Local state (last site, settings, token cache, restore history) lives in `%LOCALAPPDATA%\Recyclr`.
 
 ## Tests
 

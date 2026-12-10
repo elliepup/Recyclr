@@ -83,6 +83,24 @@ internal static class DebugSnapshot
                 await Task.Delay(800);
             }
 
+            // Settings: as loaded, then with invalid entries (never saved, so no real settings change).
+            vm.IsSettingsPage = true;
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "10-settings.png"));
+            vm.Settings.ClientId = "not-a-guid";
+            vm.Settings.MinItems = "5";
+            await Task.Delay(300);
+            Save(window, Path.Combine(dir, "11-settings-errors.png"));
+
+            // First-run setup, empty and then with a client ID typed (not saved).
+            ((MainWindow)window).ShowSetup();
+            await Task.Delay(500);
+            Save(window, Path.Combine(dir, "12-setup.png"));
+            var setup = (MainViewModel)window.DataContext;
+            setup.Settings.ClientId = "0f3c2a71-5b8e-4d9a-a1c6-7e2b9d4f8a10";
+            await Task.Delay(300);
+            Save(window, Path.Combine(dir, "13-setup-filled.png"));
+
             window.Close();
         };
     }

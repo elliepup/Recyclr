@@ -53,7 +53,7 @@ public class DeletionEventDetectorTests
     [Fact]
     public void Ignores_bursts_older_than_the_lookback()
     {
-        var items = Burst(200, Now - DeletionEventDetector.Lookback - TimeSpan.FromHours(1), TimeSpan.FromSeconds(5));
+        var items = Burst(200, Now - DetectorOptions.Default.Lookback - TimeSpan.FromHours(1), TimeSpan.FromSeconds(5));
         Assert.Null(DeletionEventDetector.Detect(items, Now));
     }
 
@@ -65,6 +65,16 @@ public class DeletionEventDetectorTests
             .Concat(Burst(60, start.AddSeconds(5), TimeSpan.FromSeconds(10), Priya));
 
         Assert.Null(DeletionEventDetector.Detect(items, Now));
+    }
+
+    [Fact]
+    public void Thresholds_can_be_changed()
+    {
+        var items = Burst(30, Now.AddDays(-20), TimeSpan.FromMinutes(8)).ToList();
+        Assert.Null(DeletionEventDetector.Detect(items, Now));
+
+        var loose = new DetectorOptions(MinItems: 30, MaxGapMinutes: 10, LookbackDays: 30);
+        Assert.Equal(30, DeletionEventDetector.Detect(items, Now, loose)?.Items.Count);
     }
 
     [Fact]
