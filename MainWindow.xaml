@@ -608,18 +608,44 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <StackPanel Margin="32,14,32,16">
-                        <TextBlock Text="Settings" FontFamily="{StaticResource Font.Display}" FontSize="26" FontWeight="SemiBold"/>
-                        <TextBlock Margin="0,4,0,0" Text="Saved on this computer for your Windows account. Leave a field blank to use the default."
-                                   Foreground="{StaticResource Brush.TextTertiary}"/>
-                    </StackPanel>
+                    <!-- Header: like the other pages, actions on the right -->
+                    <Grid Margin="32,14,32,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Settings" FontFamily="{StaticResource Font.Display}" FontSize="26" FontWeight="SemiBold"/>
+                            <TextBlock Margin="0,4,0,0" Text="Saved on this computer for your Windows account. Leave a field blank to use the default."
+                                       Foreground="{StaticResource Brush.TextTertiary}"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom" DataContext="{Binding Settings}">
+                            <TextBlock VerticalAlignment="Center" FontSize="12.5" Margin="0,0,12,0" MaxWidth="360"
+                                       TextWrapping="Wrap" TextAlignment="Right" Text="{Binding Message}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding MessageIsError}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource Brush.Warn}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Button Style="{StaticResource Btn}" Margin="0,0,8,0" Content="Restart now"
+                                    Command="{Binding RestartCommand}"
+                                    ToolTip="Close and reopen Recyclr with the saved connection settings"
+                                    Visibility="{Binding NeedsRestart, Converter={StaticResource BoolToVis}}"/>
+                            <Button Style="{StaticResource Btn.Primary}" Content="Save" Command="{Binding SaveCommand}"/>
+                        </StackPanel>
+                    </Grid>
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                   DataContext="{Binding Settings}">
-                        <StackPanel Margin="32,0,32,8" MaxWidth="680" HorizontalAlignment="Left">
+                        <StackPanel Margin="32,0,32,24">
 
                             <!-- Connection -->
                             <Border Style="{StaticResource Settings.Card}">
@@ -627,19 +653,29 @@
                                     <TextBlock Style="{StaticResource Settings.Heading}" Text="Microsoft 365 connection"/>
                                     <TextBlock Style="{StaticResource Settings.Hint}" Text="{Binding ModeText}"/>
 
-                                    <TextBlock Style="{StaticResource Settings.Label}" Text="Client ID"/>
-                                    <TextBox Style="{StaticResource Input}" Tag="{Binding ClientIdPlaceholder}"
-                                             Text="{Binding ClientId, UpdateSourceTrigger=PropertyChanged}"/>
-                                    <TextBlock Style="{StaticResource Settings.Error}" Text="{Binding ClientIdError}"/>
-                                    <TextBlock Style="{StaticResource Settings.Hint}"
-                                               Text="The Application (client) ID of Recyclr's app registration in Entra."/>
-
-                                    <TextBlock Style="{StaticResource Settings.Label}" Text="Tenant"/>
-                                    <TextBox Style="{StaticResource Input}" Tag="{Binding TenantPlaceholder}"
-                                             Text="{Binding Tenant, UpdateSourceTrigger=PropertyChanged}"/>
-                                    <TextBlock Style="{StaticResource Settings.Error}" Text="{Binding TenantError}"/>
-                                    <TextBlock Style="{StaticResource Settings.Hint}"
-                                               Text="Tenant ID or domain. &quot;organizations&quot; accepts any work account, which a multitenant registration needs."/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="16"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource Settings.Label}" Text="Client ID"/>
+                                            <TextBox Style="{StaticResource Input}" Tag="{Binding ClientIdPlaceholder}"
+                                                     Text="{Binding ClientId, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <TextBlock Style="{StaticResource Settings.Error}" Text="{Binding ClientIdError}"/>
+                                            <TextBlock Style="{StaticResource Settings.Hint}"
+                                                       Text="The Application (client) ID of Recyclr's app registration in Entra."/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Style="{StaticResource Settings.Label}" Text="Tenant"/>
+                                            <TextBox Style="{StaticResource Input}" Tag="{Binding TenantPlaceholder}"
+                                                     Text="{Binding Tenant, UpdateSourceTrigger=PropertyChanged}"/>
+                                            <TextBlock Style="{StaticResource Settings.Error}" Text="{Binding TenantError}"/>
+                                            <TextBlock Style="{StaticResource Settings.Hint}"
+                                                       Text="Tenant ID or domain. &quot;organizations&quot; accepts any work account, which a multitenant registration needs."/>
+                                        </StackPanel>
+                                    </Grid>
 
                                     <TextBlock Style="{StaticResource Settings.Label}" Text="SharePoint permission"/>
                                     <Border Padding="2" CornerRadius="8" HorizontalAlignment="Left"
@@ -717,36 +753,6 @@
                         </StackPanel>
                     </ScrollViewer>
 
-                    <!-- Save bar -->
-                    <Border Grid.Row="2" DataContext="{Binding Settings}" BorderThickness="0,1,0,0"
-                            BorderBrush="{StaticResource Brush.Border}" Padding="32,12">
-                        <Grid MaxWidth="680" HorizontalAlignment="Left" Width="680">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock VerticalAlignment="Center" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,16,0"
-                                       Text="{Binding Message}">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="{StaticResource Brush.TextSecondary}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding MessageIsError}" Value="True">
-                                                <Setter Property="Foreground" Value="{StaticResource Brush.Warn}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <Button Style="{StaticResource Btn}" Margin="0,0,8,0" Content="Restart now"
-                                        Command="{Binding RestartCommand}"
-                                        ToolTip="Close and reopen Recyclr with the saved connection settings"
-                                        Visibility="{Binding NeedsRestart, Converter={StaticResource BoolToVis}}"/>
-                                <Button Style="{StaticResource Btn.Primary}" Content="Save" Command="{Binding SaveCommand}"/>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
                 </Grid>
 
                 <!-- ======================================================= Restore history page -->
