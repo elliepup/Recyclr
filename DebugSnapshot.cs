@@ -143,10 +143,13 @@ internal static class DebugSnapshot
             Save(window, Path.Combine(dir, "11-settings-errors.png"));
 
             // First-run setup, empty and then with a client ID typed (not saved).
+            // Cleared first so these screenshots never show the real connection (they go in the README).
             ((MainWindow)window).ShowSetup();
+            var setup = (MainViewModel)window.DataContext;
+            setup.Settings.ClientId = "";
+            setup.Settings.Tenant = "";
             await Task.Delay(500);
             Save(window, Path.Combine(dir, "12-setup.png"));
-            var setup = (MainViewModel)window.DataContext;
             setup.Settings.ClientId = "0f3c2a71-5b8e-4d9a-a1c6-7e2b9d4f8a10";
             await Task.Delay(300);
             Save(window, Path.Combine(dir, "13-setup-filled.png"));
