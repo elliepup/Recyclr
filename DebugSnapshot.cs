@@ -1,0 +1,67 @@
+#if DEBUG
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Recyclr.ViewModels;
+
+namespace Recyclr;
+
+/// <summary>
+/// Dev-only: when RECYCLR_SNAPSHOT is set to a folder, renders the window to PNGs
+/// (idle, after "Review &amp; restore", mid-restore) and exits. Used for design review.
+/// </summary>
+internal static class DebugSnapshot
+{
+    public static void Attach(Window window)
+    {
+        var dir = Environment.GetEnvironmentVariable("RECYCLR_SNAPSHOT");
+        if (string.IsNullOrEmpty(dir)) return;
+
+        window.ContentRendered += async (_, _) =>
+        {
+            var vm = (MainViewModel)window.DataContext;
+            await Task.Delay(500);
+            Save(window, Path.Combine(dir, "1-idle.png"));
+
+            vm.ReviewEventCommand.Execute(null);
+            await Task.Delay(700);
+            Save(window, Path.Combine(dir, "2-selected.png"));
+
+            vm.RestoreCommand.Execute(null);
+            await Task.Delay(1400);
+            Save(window, Path.Combine(dir, "3-restoring.png"));
+
+            await Task.Delay(3000);
+            Save(window, Path.Combine(dir, "4-done.png"));
+
+            window.Close();
+        };
+    }
+
+    private static void Save(Window window, string path)
+    {
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        var root = (FrameworkElement)window.Content;
+        var dpi = VisualTreeHelper.GetDpi(window);
+        var bmp = new RenderTargetBitmap(
+            (int)(root.ActualWidth * dpi.DpiScaleX), (int)(root.ActualHeight * dpi.DpiScaleY),
+            dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+
+        // Paint the window background first; the root border itself is transparent.
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(window.Background, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+        }
+        bmp.Render(dv);
+        bmp.Render(root);
+
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using var fs = File.Create(path);
+        enc.Save(fs);
+    }
+}
+#endif

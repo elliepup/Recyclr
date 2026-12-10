@@ -1,0 +1,58 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using Recyclr.Models;
+using Recyclr.ViewModels;
+
+namespace Recyclr;
+
+public partial class MainWindow : Window
+{
+    public MainWindow()
+    {
+        InitializeComponent();
+        DataContext = new MainViewModel();
+        SourceInitialized += (_, _) => UseRoundedCorners();
+        StateChanged += (_, _) => OnWindowStateChanged();
+#if DEBUG
+        DebugSnapshot.Attach(this);
+#endif
+    }
+
+    private void Row_Click(object sender, MouseButtonEventArgs e)
+    {
+        // Clicking anywhere on a row toggles it; the checkbox handles its own clicks.
+        if (sender is FrameworkElement { DataContext: RecycleItem item })
+            item.IsSelected = !item.IsSelected;
+    }
+
+    private void Minimize_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+    private void Close_Click(object sender, RoutedEventArgs e) => SystemCommands.CloseWindow(this);
+
+    private void Maximize_Click(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
+        else SystemCommands.MaximizeWindow(this);
+    }
+
+    private void OnWindowStateChanged()
+    {
+        // A maximized chromeless window overhangs the screen by the resize frame.
+        var maximized = WindowState == WindowState.Maximized;
+        RootBorder.Margin = maximized ? new Thickness(8) : new Thickness(0);
+        MaxGlyph.Text = maximized ? "" : "";
+    }
+
+    // Ask Windows 11 for native rounded corners on the custom-chrome window.
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    private void UseRoundedCorners()
+    {
+        const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        int round = 2;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+    }
+}
