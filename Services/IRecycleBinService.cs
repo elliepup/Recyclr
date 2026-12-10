@@ -13,13 +13,19 @@ public sealed record AccountInfo(string Name, string Username);
 
 public sealed record RecycleBinSnapshot(IReadOnlyList<RecycleItem> Items, bool IsSiteAdmin);
 
-public sealed record RestoreFailure(RecycleItem Item, string Message);
+/// <param name="IsNameConflict">
+/// Something with the same name already sits where the item would go back. These can be
+/// retried with <c>keepBoth</c>; other failures (missing parent, permissions) can't.
+/// </param>
+public sealed record RestoreFailure(RecycleItem Item, string Message, bool IsNameConflict = false);
 
 public sealed record RestoreResult(IReadOnlyList<RecycleItem> Restored, IReadOnlyList<RestoreFailure> Failed);
 
-public sealed class ServiceException(string message, int? status = null) : Exception(message)
+public sealed class ServiceException(string message, int? status = null, string? code = null) : Exception(message)
 {
     public int? Status { get; } = status;
+    /// <summary>The SharePoint or Graph error code, e.g. "-2130575257, Microsoft.SharePoint.SPException".</summary>
+    public string? Code { get; } = code;
 }
 
 /// <summary>
@@ -40,6 +46,9 @@ public interface IRecycleBinService
 
     Task<RecycleBinSnapshot> LoadAsync(SiteInfo site, IProgress<int>? progress, CancellationToken ct);
 
-    /// <summary>Restores one batch. Items that fail are reported, not thrown.</summary>
-    Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, CancellationToken ct);
+    /// <summary>
+    /// Restores one batch. Items that fail are reported, not thrown. With <paramref name="keepBoth"/>,
+    /// a name conflict is resolved by renaming so the restored item and the existing one both stay.
+    /// </summary>
+    Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, bool keepBoth, CancellationToken ct);
 }

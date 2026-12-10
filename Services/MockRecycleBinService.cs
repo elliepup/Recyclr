@@ -44,9 +44,16 @@ public sealed class MockRecycleBinService : IRecycleBinService
         return new RecycleBinSnapshot(items, IsSiteAdmin: true);
     }
 
-    public async Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, CancellationToken ct)
+    public async Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, bool keepBoth, CancellationToken ct)
     {
         await Task.Delay(70, ct);
-        return new RestoreResult(batch, []);
+        if (keepBoth) return new RestoreResult(batch, []);
+
+        // Pretend the "(final)" files were recreated after the deletion, so they clash on restore.
+        var conflicts = batch.Where(i => i.Name.Contains("(final)", StringComparison.Ordinal)).ToList();
+        return new RestoreResult(
+            batch.Except(conflicts).ToList(),
+            conflicts.Select(i => new RestoreFailure(i,
+                $"A file with the name {i.Location.TrimStart('/')}/{i.Name} already exists.", IsNameConflict: true)).ToList());
     }
 }

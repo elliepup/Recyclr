@@ -37,6 +37,14 @@ internal static class DebugSnapshot
             await Task.Delay(3000);
             Save(window, Path.Combine(dir, "4-done.png"));
 
+            // Sample data has name conflicts; resolve them by keeping both.
+            if (vm.KeepBothCommand.CanExecute(null))
+            {
+                vm.KeepBothCommand.Execute(null);
+                await Task.Delay(1500);
+                Save(window, Path.Combine(dir, "5-kept-both.png"));
+            }
+
             window.Close();
         };
     }

@@ -47,7 +47,9 @@ public sealed class MainViewModel : ObservableObject
         ClearSelectionCommand = new RelayCommand(() => SetSelection(Items, false));
         SelectAllCommand = new RelayCommand(() => AllMatchingSelected = true, () => Phase == Phase.Ready);
         RestoreCommand = new RelayCommand(() => _ = RestoreAsync(), () => HasSelection && !IsRestoring);
-        CloseToastCommand = new RelayCommand(() => { _toastTimer.Stop(); ToastVisible = false; });
+        CloseToastCommand = new RelayCommand(SkipConflicts);
+        KeepBothCommand = new RelayCommand(() => _ = RestoreAsync(_pendingConflicts, keepBoth: true), () => HasPendingConflicts && !IsRestoring);
+        SkipConflictsCommand = new RelayCommand(SkipConflicts, () => HasPendingConflicts);
         RefreshCommand = new RelayCommand(() => _ = LoadAsync(), () => CurrentSite is not null && !IsRestoring && Phase != Phase.Loading);
         StatusActionCommand = new RelayCommand(StatusAction);
         SignOutCommand = new RelayCommand(() => _ = SignOutAsync(), () => IsSignedIn && !IsRestoring);
@@ -71,6 +73,8 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand SelectAllCommand { get; }
     public RelayCommand RestoreCommand { get; }
     public RelayCommand CloseToastCommand { get; }
+    public RelayCommand KeepBothCommand { get; }
+    public RelayCommand SkipConflictsCommand { get; }
     public RelayCommand RefreshCommand { get; }
     public RelayCommand StatusActionCommand { get; }
     public RelayCommand SignOutCommand { get; }
@@ -440,6 +444,9 @@ public sealed class MainViewModel : ObservableObject
         _selectedBytes = 0;
         RaiseSelectionChanged();
         RefreshCounts();
+
+        // A reload replaces the items, so an open "keep both?" question no longer applies.
+        if (HasPendingConflicts) SkipConflicts();
     }
 
     // ---------------------------------------------------------------- event card
@@ -673,17 +680,41 @@ public sealed class MainViewModel : ObservableObject
     private string _restoreDetail = "";
     public string RestoreDetail { get => _restoreDetail; private set => Set(ref _restoreDetail, value); }
 
-    private async Task RestoreAsync()
+    /// <summary>
+    /// Items from the last restore whose name is taken at their original location. The toast
+    /// asks whether to keep both or skip them; they are deliberately left unselected meanwhile.
+    /// </summary>
+    private List<RecycleItem> _pendingConflicts = [];
+    public bool HasPendingConflicts => _pendingConflicts.Count > 0;
+
+    private void SetPendingConflicts(List<RecycleItem> items)
+    {
+        _pendingConflicts = items;
+        OnPropertyChanged(nameof(HasPendingConflicts));
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void SkipConflicts()
+    {
+        SetPendingConflicts([]);
+        _toastTimer.Stop();
+        ToastVisible = false;
+    }
+
+    private Task RestoreAsync() =>
+        RestoreAsync(Items.Where(i => i.IsSelected).ToList(), keepBoth: false);
+
+    private async Task RestoreAsync(List<RecycleItem> items, bool keepBoth)
     {
         if (CurrentSite is not { } site) return;
 
         // Folders first so children have somewhere to land, shallowest paths first.
-        var queue = Items.Where(i => i.IsSelected)
-                         .OrderByDescending(i => i.IsFolder)
+        var queue = items.OrderByDescending(i => i.IsFolder)
                          .ThenBy(i => i.Location.Length)
                          .ToList();
         if (queue.Count == 0) return;
 
+        SetPendingConflicts([]);
         SetSelection(queue, false);
         int batches = (int)Math.Ceiling(queue.Count / (double)BatchSize);
         int processed = 0, restored = 0;
@@ -695,7 +726,7 @@ public sealed class MainViewModel : ObservableObject
         RestoreHadErrors = false;
         IsRestoring = true;
         RestoreProgress = 0;
-        RestoreTitle = $"Restoring {queue.Count:N0} items";
+        RestoreTitle = keepBoth ? $"Restoring {queue.Count:N0} items, keeping both" : $"Restoring {queue.Count:N0} items";
         RestoreDetail = $"Batch 1 of {batches} · {(queue[0].IsFolder ? "folders first" : "files")}";
         ToastVisible = true;
 
@@ -705,7 +736,7 @@ public sealed class MainViewModel : ObservableObject
             RestoreDetail = $"Batch {b + 1} of {batches} · {(batch[0].IsFolder ? "folders first" : "files")}";
             try
             {
-                var result = await _service.RestoreAsync(site, batch, CancellationToken.None);
+                var result = await _service.RestoreAsync(site, batch, keepBoth, CancellationToken.None);
                 foreach (var item in result.Restored)
                 {
                     item.PropertyChanged -= OnItemPropertyChanged;
@@ -730,20 +761,43 @@ public sealed class MainViewModel : ObservableObject
         RestoreDone = true;
         RestoreHadErrors = failures.Count > 0;
 
+        // Conflicts get their own choice on the toast. After "keep both" (or a stop) they are
+        // ordinary failures, so the same items are never offered the choice twice.
+        var conflicts = keepBoth || stoppedBecause is not null
+            ? []
+            : failures.Where(f => f.IsNameConflict).Select(f => f.Item).ToList();
+        var conflictSet = conflicts.ToHashSet();
+        var others = failures.Where(f => !conflictSet.Contains(f.Item)).ToList();
+
         if (failures.Count == 0)
         {
             RestoreTitle = $"Restored {restored:N0} items";
-            RestoreDetail = "Everything is back in its original location";
+            RestoreDetail = keepBoth
+                ? "Both copies were kept; SharePoint renamed one of each pair"
+                : "Everything is back in its original location";
             _toastTimer.Start();
         }
         else
         {
             // Leave what didn't restore selected, so retrying is one click.
-            SetSelection(failures.Select(f => f.Item), true);
+            SetSelection(others.Select(f => f.Item), true);
+            SetPendingConflicts(conflicts);
             RestoreTitle = $"Restored {restored:N0} of {queue.Count:N0} items";
-            RestoreDetail = stoppedBecause is not null
-                ? $"Stopped: {stoppedBecause}"
-                : $"{failures.Count:N0} couldn't be restored and are still selected. First error: {failures[0].Message}";
+
+            var parts = new List<string>();
+            if (stoppedBecause is not null)
+                parts.Add($"Stopped: {stoppedBecause}");
+            else
+            {
+                if (conflicts.Count > 0)
+                    parts.Add(conflicts.Count == 1
+                        ? $"{conflicts[0].Name} has the same name as an item already in its folder."
+                        : $"{conflicts.Count:N0} have the same name as an item already in their folder.");
+                if (others.Count > 0)
+                    parts.Add($"{others.Count:N0} {(conflicts.Count > 0 ? "others " : "")}couldn't be restored and are still selected. " +
+                              $"First error: {others[0].Message}");
+            }
+            RestoreDetail = string.Join(" ", parts);
         }
 
         if (EventOnly && FilteredCount == 0) { EventOnly = false; ApplyFilter(); }

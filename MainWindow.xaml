@@ -715,6 +715,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <!-- Spinner (fast spin reads as fast progress) -->
@@ -782,6 +783,17 @@
                             </Border.Style>
                         </Border>
                     </Border>
+
+                    <!-- Name conflicts: SharePoint can keep both by renaming, or leave them in the bin -->
+                    <StackPanel Grid.Row="2" Grid.ColumnSpan="3" Orientation="Horizontal" HorizontalAlignment="Right"
+                                Margin="0,12,4,0"
+                                Visibility="{Binding HasPendingConflicts, Converter={StaticResource BoolToVis}}">
+                        <Button Style="{StaticResource Btn.Ghost}" Content="Skip" Command="{Binding SkipConflictsCommand}"
+                                ToolTip="Leave these items in the recycle bin"/>
+                        <Button Style="{StaticResource Btn.Primary}" Margin="6,0,0,0" Content="Keep both"
+                                Command="{Binding KeepBothCommand}"
+                                ToolTip="Restore them anyway; SharePoint renames one of each pair"/>
+                    </StackPanel>
                 </Grid>
             </Border>
         </Grid>

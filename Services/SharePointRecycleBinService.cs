@@ -128,34 +128,53 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
         return new RecycleBinSnapshot(items, isAdmin);
     }
 
-    public async Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, CancellationToken ct)
+    public async Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, bool keepBoth, CancellationToken ct)
     {
         var scope = _scopeBySite.GetValueOrDefault(site.Url, "web");
 
-        var body = new { ids = batch.Select(i => i.Id).ToArray() };
-        using (var response = await SharePointSendAsync(site, HttpMethod.Post, $"_api/{scope}/RecycleBin/RestoreByIds", body, ct))
+        using (var response = await RestoreByIdsAsync(site, scope, batch.Select(i => i.Id), keepBoth, ct))
         {
             if (response.IsSuccessStatusCode) return new RestoreResult(batch, []);
         }
 
         // RestoreByIds stops at the first failure (a name conflict, a missing parent), possibly
         // after restoring some of the batch. Go one at a time so each item gets its own outcome.
+        // Single items go through RestoreByIds too, so keepBoth applies to them as well.
         var restored = new List<RecycleItem>();
         var failed = new List<RestoreFailure>();
         foreach (var item in batch)
         {
             ct.ThrowIfCancellationRequested();
-            using var response = await SharePointSendAsync(
-                site, HttpMethod.Post, $"_api/{scope}/RecycleBin('{item.Id}')/restore", null, ct);
+            using var response = await RestoreByIdsAsync(site, scope, [item.Id], keepBoth, ct);
             if (response.IsSuccessStatusCode) { restored.Add(item); continue; }
 
             var error = await ErrorFromAsync(response, ct);
             // Already gone from the bin means the failed batch call restored it.
-            if (await StillInBinAsync(site, scope, item.Id, ct)) failed.Add(new RestoreFailure(item, error.Message));
+            if (await StillInBinAsync(site, scope, item.Id, ct))
+                failed.Add(new RestoreFailure(item, error.Message, IsNameConflict(error)));
             else restored.Add(item);
         }
         return new RestoreResult(restored, failed);
     }
+
+    private Task<HttpResponseMessage> RestoreByIdsAsync(
+        SiteInfo site, string scope, IEnumerable<string> ids, bool keepBoth, CancellationToken ct)
+    {
+        // bRenameExistingItems is what the SharePoint UI sends to keep both copies on a name
+        // conflict. It is undocumented, so it is only sent when the user asks to keep both.
+        object body = keepBoth
+            ? new { ids = ids.ToArray(), bRenameExistingItems = true }
+            : new { ids = ids.ToArray() };
+        return SharePointSendAsync(site, HttpMethod.Post, $"_api/{scope}/RecycleBin/RestoreByIds", body, ct);
+    }
+
+    /// <summary>
+    /// SharePoint reports "already exists" as a generic SPException, so the message is the
+    /// reliable signal. 0x81020067 (-2130575257) is the file-exists code where one is given.
+    /// </summary>
+    private static bool IsNameConflict(ServiceException error) =>
+        error.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
+        error.Code?.StartsWith("-2130575257", StringComparison.Ordinal) == true;
 
     private async Task<bool> StillInBinAsync(SiteInfo site, string scope, string id, CancellationToken ct)
     {
@@ -237,18 +256,25 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
     private static async Task<ServiceException> ErrorFromAsync(HttpResponseMessage response, CancellationToken ct)
     {
         var status = (int)response.StatusCode;
-        string? message = null;
+        string? message = null, code = null;
         try
         {
             var text = await response.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(text);
             var root = doc.RootElement;
-            if (root.TryGetProperty("odata.error", out var sp) &&
-                sp.TryGetProperty("message", out var m) && m.TryGetProperty("value", out var v))
-                message = v.GetString();
-            else if (root.TryGetProperty("error", out var g) && g.TryGetProperty("message", out var gm))
-                message = gm.ValueKind == JsonValueKind.String ? gm.GetString()
-                        : gm.TryGetProperty("value", out var gv) ? gv.GetString() : null;
+            if (root.TryGetProperty("odata.error", out var sp))
+            {
+                if (sp.TryGetProperty("code", out var c)) code = c.GetString();
+                if (sp.TryGetProperty("message", out var m) && m.TryGetProperty("value", out var v))
+                    message = v.GetString();
+            }
+            else if (root.TryGetProperty("error", out var g))
+            {
+                if (g.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String) code = c.GetString();
+                if (g.TryGetProperty("message", out var gm))
+                    message = gm.ValueKind == JsonValueKind.String ? gm.GetString()
+                            : gm.TryGetProperty("value", out var gv) ? gv.GetString() : null;
+            }
         }
         catch (JsonException) { }
 
@@ -259,7 +285,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
             404 => "Not found.",
             _ => $"{(int)response.StatusCode} {response.ReasonPhrase}",
         };
-        return new ServiceException(message, status);
+        return new ServiceException(message, status, code);
     }
 
     // ------------------------------------------------------------------ wire types
