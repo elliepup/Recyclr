@@ -75,6 +75,10 @@ public partial class MainWindow : Window
                    ?? (Environment.GetEnvironmentVariable("RECYCLR_DEMO") == "1" ? Mode.Sample
                        : string.IsNullOrWhiteSpace(config.ClientId) ? Mode.Setup : Mode.Live);
 
+        Log.Info(mode == Mode.Live
+            ? $"Connecting: client ID {config.ClientId}, tenant {config.Tenant}, {string.Join(", ", config.SharePointScopes)}"
+            : $"Mode: {mode}");
+
         // Sample data pins the clock to its own "now"; real data needs the real one.
         Format.Clock = () => DateTime.Now;
         IRecycleBinService service = mode == Mode.Live
@@ -89,6 +93,8 @@ public partial class MainWindow : Window
             OpenFolder = path => Process.Start("explorer.exe", $"\"{path}\""),
             OpenUrl = url => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }),
             CopyText = text => Clipboard.SetText(text),
+            RunningMode = mode switch { Mode.Live => "Microsoft 365", Mode.Sample => "Sample data", _ => "Setup" },
+            OpenLogs = () => { System.IO.Directory.CreateDirectory(Log.Folder); Process.Start("explorer.exe", $"\"{Log.Folder}\""); },
         };
         var vm = new MainViewModel(service, AppState.Load(mode != Mode.Live), settings: settings, setup: mode == Mode.Setup)
         {

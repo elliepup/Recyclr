@@ -1,3 +1,4 @@
+using Recyclr.Models;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -29,6 +30,9 @@ public sealed class RestoreRun
 
     public bool HadProblems => Restored < Requested;
 
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string RequestedText => Format.Count(Requested, "item");
+
     public string ResultText =>
         Cancelled ? "Cancelled"
         : StoppedBecause is not null ? "Stopped on an error"
@@ -40,7 +44,7 @@ public sealed class RestoreRun
         get
         {
             var parts = new List<string> { $"{Restored:N0} of {Requested:N0} restored" };
-            if (Conflicts > 0) parts.Add($"{Conflicts:N0} name conflicts");
+            if (Conflicts > 0) parts.Add(Format.Count(Conflicts, "name conflict"));
             if (Failed > 0) parts.Add($"{Failed:N0} failed");
             if (NotRestored > 0) parts.Add($"{NotRestored:N0} not reached");
             return string.Join(" · ", parts);

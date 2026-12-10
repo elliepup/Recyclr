@@ -9,7 +9,7 @@ public sealed class DeletionEventRow(DeletionEvent e)
     public DeletionEvent Event { get; } = e;
     public Person Person => Event.Person;
 
-    public string Title => $"{Event.Items.Count:N0} items from {Event.FolderName}";
+    public string Title => $"{Format.Count(Event.Items.Count, "item")} from {Event.FolderName}";
 
     public string DetailText
     {
@@ -19,7 +19,7 @@ public sealed class DeletionEventRow(DeletionEvent e)
             var span = minutes < 1 ? "under a minute" : $"{Math.Ceiling(minutes):0} minutes";
             var files = Event.Items.Count(i => !i.IsFolder);
             var folders = Event.Items.Count - files;
-            var what = folders == 0 ? $"{files:N0} files" : $"{files:N0} files, {folders:N0} folders";
+            var what = folders == 0 ? $"{Format.Count(files, "file")}" : $"{Format.Count(files, "file")}, {Format.Count(folders, "folder")}";
             return $"{Event.Person.Name}  ·  over {span}  ·  {what}  ·  {Format.Bytes(Event.Items.Sum(i => i.SizeBytes))}";
         }
     }

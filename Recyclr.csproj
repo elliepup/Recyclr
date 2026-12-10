@@ -8,6 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Recyclr</RootNamespace>
     <AssemblyName>Recyclr</AssemblyName>
+    <!-- Shown in Settings and in diagnostics. Bump for each release. -->
+    <Version>0.9.0</Version>
   </PropertyGroup>
 
   <!-- The test project lives under tests/; keep its files out of the app. -->

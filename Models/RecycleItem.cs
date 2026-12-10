@@ -109,6 +109,10 @@ public static class Format
     public static Func<DateTime> Clock { get; set; } = () => DateTime.Now;
     public static DateTime Now => Clock();
 
+    /// <summary>"1 item", "2 items", "1,234 items".</summary>
+    public static string Count(int n, string singular, string? plural = null) =>
+        $"{n:N0} {(n == 1 ? singular : plural ?? singular + "s")}";
+
     public static string Bytes(long bytes)
     {
         string[] units = ["B", "KB", "MB", "GB", "TB"];

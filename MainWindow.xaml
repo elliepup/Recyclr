@@ -383,7 +383,7 @@
                                    FontWeight="SemiBold"/>
                         <TextBlock Margin="0,4,0,0" Foreground="{StaticResource Brush.TextTertiary}"
                                    Visibility="{Binding ShowList, Converter={StaticResource BoolToVis}}">
-                            <Run Text="{Binding TotalCount, Mode=OneWay, StringFormat={}{0:N0} items}"/><Run Text="  ·  "/><Run Text="{Binding TotalSizeText, Mode=OneWay}"/><Run Text="  ·  Kept for 93 days before permanent deletion"/>
+                            <Run Text="{Binding TotalCountText, Mode=OneWay}"/><Run Text="  ·  "/><Run Text="{Binding TotalSizeText, Mode=OneWay}"/><Run Text="  ·  Kept for 93 days before permanent deletion"/>
                         </TextBlock>
                         <TextBlock Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap" Text="{Binding AccessNote}"
                                    Foreground="{StaticResource Brush.WarnBody}"
@@ -764,6 +764,29 @@
                                             Content="Open folder" Command="{Binding OpenDataFolderCommand}"/>
                                 </Grid>
                             </Border>
+
+                            <!-- About & diagnostics -->
+                            <Border Style="{StaticResource Settings.Card}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,16,0">
+                                        <TextBlock Style="{StaticResource Settings.Heading}">
+                                            <Run Text="Recyclr "/><Run Text="{Binding VersionText, Mode=OneWay}"/>
+                                        </TextBlock>
+                                        <TextBlock Style="{StaticResource Settings.Hint}"
+                                                   Text="If something goes wrong, copy the diagnostics into a ticket: version, Windows, connection settings and the recent log. No tokens or passwords; SharePoint error messages in the log can name a file."/>
+                                        <TextBlock Margin="0,6,0,0" FontSize="12" Text="{Binding LogFolder}" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{StaticResource Brush.TextSecondary}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Style="{StaticResource Btn}" Margin="0,0,8,0" Content="Open logs" Command="{Binding OpenLogsCommand}"/>
+                                        <Button Style="{StaticResource Btn}" Content="Copy diagnostics" Command="{Binding CopyDiagnosticsCommand}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
 
@@ -959,7 +982,7 @@
                                                     </Border>
                                                     <StackPanel Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
                                                         <TextBlock FontWeight="SemiBold" Typography.NumeralAlignment="Tabular">
-                                                            <Run Text="{Binding ResultText, Mode=OneWay}"/><Run Text="  ·  " Foreground="{StaticResource Brush.TextTertiary}" FontWeight="Normal"/><Run Text="{Binding Requested, Mode=OneWay, StringFormat={}{0:N0} items}" FontWeight="Normal"/>
+                                                            <Run Text="{Binding ResultText, Mode=OneWay}"/><Run Text="  ·  " Foreground="{StaticResource Brush.TextTertiary}" FontWeight="Normal"/><Run Text="{Binding RequestedText, Mode=OneWay}" FontWeight="Normal"/>
                                                         </TextBlock>
                                                         <TextBlock Margin="0,2,0,0" FontSize="12" Text="{Binding DetailText}"
                                                                    TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"

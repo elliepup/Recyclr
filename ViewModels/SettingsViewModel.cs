@@ -54,6 +54,26 @@ public sealed partial class SettingsViewModel : ObservableObject
     public Action<string>? OpenFolder { get; set; }
     public Action<string>? OpenUrl { get; set; }
     public Action<string>? CopyText { get; set; }
+    public Action? OpenLogs { get; set; }
+
+    // ---------------------------------------------------------------- about & diagnostics
+
+    /// <summary>What the app is running on, for the diagnostics: Microsoft 365, sample data or setup.</summary>
+    public string RunningMode { get; init; } = "Microsoft 365";
+
+    public string VersionText => AppInfo.VersionText;
+    public string LogFolder => Log.Folder;
+
+    public RelayCommand CopyDiagnosticsCommand => _copyDiagnostics ??= new RelayCommand(() =>
+    {
+        CopyText?.Invoke(AppInfo.Diagnostics(_running, RunningMode));
+        MessageIsError = false;
+        Message = "Diagnostics copied. Paste them into a ticket or email.";
+    });
+    private RelayCommand? _copyDiagnostics;
+
+    public RelayCommand OpenLogsCommand => _openLogs ??= new RelayCommand(() => OpenLogs?.Invoke());
+    private RelayCommand? _openLogs;
 
     /// <summary>Set by the main view model: no reconnecting in the middle of a restore.</summary>
     public Func<bool> CanReconnect { get; set; } = () => true;

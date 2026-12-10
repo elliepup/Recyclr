@@ -178,6 +178,7 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>A setup problem gets an explanation and a way to Settings; anything else a retry.</summary>
     private void ShowError(string title, Exception ex)
     {
+        Log.Error(title, ex);
         if (SetupErrors.Explain(ex) is { } explanation)
         {
             SetStatus(Phase.Error, "Recyclr isn't set up correctly", explanation, "Check connection settings");
@@ -255,6 +256,7 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             Account = await _service.SignInAsync(interactive: false, CancellationToken.None);
+            if (Account is not null) Log.Info("Signed in (cached account)");
         }
         catch (Exception ex)
         {
@@ -271,6 +273,7 @@ public sealed class MainViewModel : ObservableObject
         {
             SetStatus(Phase.Starting, "Signing in…", "Finish signing in in the window that opened.");
             Account = await _service.SignInAsync(interactive: true, CancellationToken.None);
+            if (Account is not null) Log.Info("Signed in");
         }
         catch (Exception ex)
         {
@@ -454,9 +457,12 @@ public sealed class MainViewModel : ObservableObject
         SetStatus(Phase.Loading, "Loading recycle bin…", $"Reading {site.Title}");
         try
         {
-            var progress = new Progress<int>(n => { if (!cts.IsCancellationRequested) StatusDetail = $"{n:N0} items so far"; });
+            var progress = new Progress<int>(n => { if (!cts.IsCancellationRequested) StatusDetail = $"{Format.Count(n, "item")} so far"; });
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             var snapshot = await _service.LoadAsync(site, progress, cts.Token);
             if (cts.IsCancellationRequested) return;
+            Log.Info($"Loaded {Format.Count(snapshot.Items.Count, "item")} from {site.Url} in {timer.Elapsed.TotalSeconds:0.0}s" +
+                     $"{(snapshot.IsSiteAdmin ? " (site admin)" : "")}");
 
             _isSiteAdmin = snapshot.IsSiteAdmin;
             OnPropertyChanged(nameof(AccountDetail));
@@ -557,7 +563,7 @@ public sealed class MainViewModel : ObservableObject
             var minutes = (e.End - e.Start).TotalMinutes;
             var span = minutes < 1 ? "in under a minute" : $"in {Math.Ceiling(minutes):0} minutes";
             var more = _events.Count > 1 ? $" {_events.Count - 1:N0} more on the Deletion events page." : "";
-            return $"{e.Items.Count:N0} items were deleted from {e.FolderName} {span} by {e.Person.Name}, {When(e.Start)}.{more}";
+            return $"{Format.Count(e.Items.Count, "item")} were deleted from {e.FolderName} {span} by {e.Person.Name}, {When(e.Start)}.{more}";
         }
     }
 
@@ -565,7 +571,7 @@ public sealed class MainViewModel : ObservableObject
 
     /// <summary>What the Deletion events page says counts as an event, from the detector settings.</summary>
     public string EventsNote =>
-        $"Bursts of at least {_detector.MinItems:N0} items deleted by one person, no more than " +
+        $"Bursts of at least {Format.Count(_detector.MinItems, "item")} deleted by one person, no more than " +
         $"{_detector.MaxGapMinutes} minute{(_detector.MaxGapMinutes == 1 ? "" : "s")} apart, in the last {_detector.LookbackDays} days. " +
         "The recycle bin doesn't record why items were deleted, so check before restoring.";
 
@@ -623,7 +629,7 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             await CsvExporter.WriteAsync(path, site.Url, [.. e.Items.OrderByDescending(i => i.DeletedAt)]);
-            ShowNotice($"Exported {e.Items.Count:N0} items", System.IO.Path.GetFileName(path), isError: false);
+            ShowNotice($"Exported {Format.Count(e.Items.Count, "item")}", System.IO.Path.GetFileName(path), isError: false);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {
@@ -743,6 +749,7 @@ public sealed class MainViewModel : ObservableObject
     // ---------------------------------------------------------------- counts
 
     public int TotalCount => Items.Count;
+    public string TotalCountText => Format.Count(TotalCount, "item");
     public string TotalSizeText => Format.Bytes(Items.Sum(i => i.SizeBytes));
 
     private int _filteredCount;
@@ -754,13 +761,14 @@ public sealed class MainViewModel : ObservableObject
     public string EmptyDetail => IsBinEmpty ? "Nothing has been deleted here in the last 93 days." : "Try another search, or clear the filters.";
 
     public string ResultSummary => Phase != Phase.Ready ? ""
-        : FilteredCount == TotalCount ? $"{TotalCount:N0} items"
-        : $"{FilteredCount:N0} of {TotalCount:N0} items";
+        : FilteredCount == TotalCount ? $"{Format.Count(TotalCount, "item")}"
+        : $"{FilteredCount:N0} of {Format.Count(TotalCount, "item")}";
 
     private void RefreshCounts()
     {
         FilteredCount = Items.Count(Matches);
         OnPropertyChanged(nameof(TotalCount));
+        OnPropertyChanged(nameof(TotalCountText));
         OnPropertyChanged(nameof(TotalSizeText));
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(IsBinEmpty));
@@ -854,7 +862,7 @@ public sealed class MainViewModel : ObservableObject
         {
             var items = await _history.LoadItemsAsync(run);
             await CsvExporter.WriteRunAsync(path, run, items);
-            ShowNotice($"Exported {items.Count:N0} items", System.IO.Path.GetFileName(path), isError: false);
+            ShowNotice($"Exported {Format.Count(items.Count, "item")}", System.IO.Path.GetFileName(path), isError: false);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
@@ -881,7 +889,7 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             await CsvExporter.WriteAsync(path, site.Url, items);
-            ShowNotice($"Exported {items.Count:N0} items", System.IO.Path.GetFileName(path), isError: false);
+            ShowNotice($"Exported {Format.Count(items.Count, "item")}", System.IO.Path.GetFileName(path), isError: false);
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {
@@ -1069,7 +1077,7 @@ public sealed class MainViewModel : ObservableObject
         IsRestoring = true;
         RestoreProgressText = $"0 of {queue.Count:N0}";
         RestoreProgress = 0;
-        RestoreTitle = keepBoth ? $"Restoring {queue.Count:N0} items, keeping both" : $"Restoring {queue.Count:N0} items";
+        RestoreTitle = keepBoth ? $"Restoring {Format.Count(queue.Count, "item")}, keeping both" : $"Restoring {Format.Count(queue.Count, "item")}";
         RestoreDetail = $"Batch 1 of {batches} · {(queue[0].IsFolder ? "folders first" : "files")}";
         ToastVisible = true;
 
@@ -1122,7 +1130,7 @@ public sealed class MainViewModel : ObservableObject
             var notRestored = failures.Select(f => f.Item).Concat(queue.Skip(processed)).ToList();
             SetSelection(notRestored, true);
             RestoreHadErrors = true;
-            RestoreTitle = $"Cancelled · restored {restored:N0} of {queue.Count:N0} items";
+            RestoreTitle = $"Cancelled · restored {restored:N0} of {Format.Count(queue.Count, "item")}";
             RestoreDetail = $"The other {notRestored.Count:N0} are still in the recycle bin and still selected. Restore again to carry on.";
             FinishRestore();
             return;
@@ -1140,7 +1148,7 @@ public sealed class MainViewModel : ObservableObject
 
         if (failures.Count == 0)
         {
-            RestoreTitle = $"Restored {restored:N0} items";
+            RestoreTitle = $"Restored {Format.Count(restored, "item")}";
             RestoreDetail = keepBoth
                 ? "They have their original names; the items already there were renamed with a number, like \"Report (1).docx\""
                 : "Everything is back in its original location";
@@ -1151,7 +1159,7 @@ public sealed class MainViewModel : ObservableObject
             // Leave what didn't restore selected, so retrying is one click.
             SetSelection(others.Select(f => f.Item), true);
             SetPendingConflicts(conflicts);
-            RestoreTitle = $"Restored {restored:N0} of {queue.Count:N0} items";
+            RestoreTitle = $"Restored {restored:N0} of {Format.Count(queue.Count, "item")}";
 
             var parts = new List<string>();
             if (stoppedBecause is not null)
@@ -1200,6 +1208,11 @@ public sealed class MainViewModel : ObservableObject
             Cancelled = cancelled,
             StoppedBecause = stoppedBecause,
         };
+        Log.Info($"Restore on {site.Url}{(keepBoth ? " (keep both)" : "")}: {run.Restored:N0} of {Format.Count(requested, "item")} restored, " +
+                 $"{run.Conflicts:N0} name conflicts, {run.Failed:N0} failed, {run.NotRestored:N0} not reached, " +
+                 $"{(run.Finished - run.Started).TotalSeconds:0}s" +
+                 (cancelled ? ", cancelled" : "") + (stoppedBecause is null ? "" : $", stopped: {stoppedBecause}") +
+                 (failures.FirstOrDefault(f => !f.IsNameConflict) is { } first ? $". First error: {first.Message}" : ""));
         try
         {
             await _history.SaveAsync(run, items);
