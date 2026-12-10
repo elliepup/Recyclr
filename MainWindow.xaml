@@ -758,8 +758,19 @@
                                    Foreground="{StaticResource Brush.TextTertiary}"/>
                     </StackPanel>
 
-                    <Button Grid.Column="2" Style="{StaticResource Btn.Icon}" VerticalAlignment="Top" Margin="0,-4,0,0"
-                            Content="&#xE711;" ToolTip="Dismiss" Command="{Binding CloseToastCommand}"/>
+                    <!-- Hidden while restoring: dismissing would also hide Cancel -->
+                    <Button Grid.Column="2" VerticalAlignment="Top" Margin="0,-4,0,0"
+                            Content="&#xE711;" ToolTip="Dismiss" Command="{Binding CloseToastCommand}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource Btn.Icon}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsRestoring}" Value="True">
+                                        <Setter Property="Visibility" Value="Hidden"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
 
                     <!-- Progress: animates transform, not width -->
                     <Border Grid.Row="1" Grid.ColumnSpan="3" Height="4" Margin="32,12,4,2" CornerRadius="2"
