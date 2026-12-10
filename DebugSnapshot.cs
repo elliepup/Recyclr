@@ -45,6 +45,16 @@ internal static class DebugSnapshot
                 Save(window, Path.Combine(dir, "5-kept-both.png"));
             }
 
+            // Start a long restore and cancel it partway.
+            vm.SelectAllCommand.Execute(null);
+            vm.RestoreCommand.Execute(null);
+            await Task.Delay(600);
+            Save(window, Path.Combine(dir, "6-restoring-with-cancel.png"));
+            vm.CancelRestoreCommand.Execute(null);
+            Save(window, Path.Combine(dir, "7-stopping.png"));
+            await Task.Delay(800);
+            Save(window, Path.Combine(dir, "8-cancelled.png"));
+
             window.Close();
         };
     }

@@ -784,6 +784,14 @@
                         </Border>
                     </Border>
 
+                    <!-- Cancel stops between batches, so nothing is left half-known -->
+                    <StackPanel Grid.Row="2" Grid.ColumnSpan="3" Orientation="Horizontal" HorizontalAlignment="Right"
+                                Margin="0,12,4,0"
+                                Visibility="{Binding IsRestoring, Converter={StaticResource BoolToVis}}">
+                        <Button Style="{StaticResource Btn.Ghost}" Content="Cancel" Command="{Binding CancelRestoreCommand}"
+                                ToolTip="Stop after the current batch. Items already restored stay restored."/>
+                    </StackPanel>
+
                     <!-- Name conflicts: SharePoint can keep both by renaming, or leave them in the bin -->
                     <StackPanel Grid.Row="2" Grid.ColumnSpan="3" Orientation="Horizontal" HorizontalAlignment="Right"
                                 Margin="0,12,4,0"

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
@@ -27,6 +28,21 @@ public partial class MainWindow : Window
 #if DEBUG
         DebugSnapshot.Attach(this);
 #endif
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (DataContext is not MainViewModel { IsRestoring: true } vm) return;
+
+        // Closing mid-restore loses nothing: each item is either back or still in the bin.
+        // Ask anyway, because the user may not realise the restore is unfinished.
+        var answer = MessageBox.Show(this,
+            $"A restore is still running ({vm.RestoreProgressText} items done).\n\n" +
+            "If you close now, items already restored stay restored and the rest stay in the recycle bin. " +
+            "You can restore them later.\n\nClose anyway?",
+            "Recyclr", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) e.Cancel = true;
     }
 
     private void Row_Click(object sender, MouseButtonEventArgs e)

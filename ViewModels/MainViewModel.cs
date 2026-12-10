@@ -50,6 +50,7 @@ public sealed class MainViewModel : ObservableObject
         CloseToastCommand = new RelayCommand(SkipConflicts);
         KeepBothCommand = new RelayCommand(() => _ = RestoreAsync(_pendingConflicts, keepBoth: true), () => HasPendingConflicts && !IsRestoring);
         SkipConflictsCommand = new RelayCommand(SkipConflicts, () => HasPendingConflicts);
+        CancelRestoreCommand = new RelayCommand(CancelRestore, () => IsRestoring && !_cancelRequested);
         RefreshCommand = new RelayCommand(() => _ = LoadAsync(), () => CurrentSite is not null && !IsRestoring && Phase != Phase.Loading);
         StatusActionCommand = new RelayCommand(StatusAction);
         SignOutCommand = new RelayCommand(() => _ = SignOutAsync(), () => IsSignedIn && !IsRestoring);
@@ -75,6 +76,7 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand CloseToastCommand { get; }
     public RelayCommand KeepBothCommand { get; }
     public RelayCommand SkipConflictsCommand { get; }
+    public RelayCommand CancelRestoreCommand { get; }
     public RelayCommand RefreshCommand { get; }
     public RelayCommand StatusActionCommand { get; }
     public RelayCommand SignOutCommand { get; }
@@ -704,6 +706,22 @@ public sealed class MainViewModel : ObservableObject
     private Task RestoreAsync() =>
         RestoreAsync(Items.Where(i => i.IsSelected).ToList(), keepBoth: false);
 
+    // Cancel takes effect between batches. Abandoning a RestoreByIds call mid-flight would
+    // leave us not knowing which of its items SharePoint restored.
+    private bool _cancelRequested;
+    public bool IsCancelling => _cancelRequested && IsRestoring;
+
+    private void CancelRestore()
+    {
+        _cancelRequested = true;
+        OnPropertyChanged(nameof(IsCancelling));
+        RestoreDetail = "Stopping after this batch…";
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    /// <summary>For the close prompt: how far the running restore has got.</summary>
+    public string RestoreProgressText { get; private set; } = "";
+
     private async Task RestoreAsync(List<RecycleItem> items, bool keepBoth)
     {
         if (CurrentSite is not { } site) return;
@@ -722,16 +740,24 @@ public sealed class MainViewModel : ObservableObject
         string? stoppedBecause = null;
 
         _toastTimer.Stop();
+        _cancelRequested = false;
         RestoreDone = false;
         RestoreHadErrors = false;
         IsRestoring = true;
+        RestoreProgressText = $"0 of {queue.Count:N0}";
         RestoreProgress = 0;
         RestoreTitle = keepBoth ? $"Restoring {queue.Count:N0} items, keeping both" : $"Restoring {queue.Count:N0} items";
         RestoreDetail = $"Batch 1 of {batches} · {(queue[0].IsFolder ? "folders first" : "files")}";
         ToastVisible = true;
 
+        bool cancelled = false;
         for (int b = 0; b < batches; b++)
         {
+            if (_cancelRequested)
+            {
+                cancelled = true;
+                break;
+            }
             var batch = queue.GetRange(b * BatchSize, Math.Min(BatchSize, queue.Count - b * BatchSize));
             RestoreDetail = $"Batch {b + 1} of {batches} · {(batch[0].IsFolder ? "folders first" : "files")}";
             try
@@ -754,11 +780,27 @@ public sealed class MainViewModel : ObservableObject
             }
             processed += batch.Count;
             RestoreProgress = processed / (double)queue.Count;
+            RestoreProgressText = $"{processed:N0} of {queue.Count:N0}";
             RefreshCounts();
         }
 
         IsRestoring = false;
+        _cancelRequested = false;
+        OnPropertyChanged(nameof(IsCancelling));
         RestoreDone = true;
+
+        if (cancelled)
+        {
+            // What never got a turn stays selected beside any failures, so carrying on is one click.
+            var notRestored = failures.Select(f => f.Item).Concat(queue.Skip(processed)).ToList();
+            SetSelection(notRestored, true);
+            RestoreHadErrors = true;
+            RestoreTitle = $"Cancelled · restored {restored:N0} of {queue.Count:N0} items";
+            RestoreDetail = $"The other {notRestored.Count:N0} are still in the recycle bin and still selected. Restore again to carry on.";
+            FinishRestore();
+            return;
+        }
+
         RestoreHadErrors = failures.Count > 0;
 
         // Conflicts get their own choice on the toast. After "keep both" (or a stop) they are
@@ -799,7 +841,11 @@ public sealed class MainViewModel : ObservableObject
             }
             RestoreDetail = string.Join(" ", parts);
         }
+        FinishRestore();
+    }
 
+    private void FinishRestore()
+    {
         if (EventOnly && FilteredCount == 0) { EventOnly = false; ApplyFilter(); }
         if (!Items.Any(i => i.IsFromEvent)) _event = null;
         RaiseEventChanged();
