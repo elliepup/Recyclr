@@ -22,6 +22,7 @@ internal static class DebugSnapshot
         window.ContentRendered += async (_, _) =>
         {
             var vm = (MainViewModel)window.DataContext;
+            await vm.Initialization;
             await Task.Delay(500);
             Save(window, Path.Combine(dir, "1-idle.png"));
 

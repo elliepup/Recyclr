@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using Recyclr.Models;
+using Recyclr.Services;
 using Recyclr.ViewModels;
 
 namespace Recyclr;
@@ -12,7 +13,15 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        DataContext = new MainViewModel();
+
+        var config = AppConfig.Load();
+        IRecycleBinService service = config.IsDemo
+            ? new MockRecycleBinService()
+            : new SharePointRecycleBinService(config, () => new WindowInteropHelper(this).Handle);
+        var vm = new MainViewModel(service, AppState.Load(config.IsDemo));
+        DataContext = vm;
+        // Sign-in may open the Windows account broker, which needs our window handle.
+        Loaded += (_, _) => vm.Start();
         SourceInitialized += (_, _) => UseRoundedCorners();
         StateChanged += (_, _) => OnWindowStateChanged();
 #if DEBUG
@@ -25,6 +34,12 @@ public partial class MainWindow : Window
         // Clicking anywhere on a row toggles it; the checkbox handles its own clicks.
         if (sender is FrameworkElement { DataContext: RecycleItem item })
             item.IsSelected = !item.IsSelected;
+    }
+
+    private void SitePicker_Opened(object sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() => { SiteSearchBox.Focus(); Keyboard.Focus(SiteSearchBox); },
+            System.Windows.Threading.DispatcherPriority.Input);
     }
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);

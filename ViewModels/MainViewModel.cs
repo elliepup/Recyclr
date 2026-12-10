@@ -5,53 +5,61 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using Recyclr.Infrastructure;
 using Recyclr.Models;
+using Recyclr.Services;
 
 namespace Recyclr.ViewModels;
 
-/// <summary>
-/// UI state only. SharePoint calls are stubbed: "restore" just animates through
-/// batches and removes items from the list so the design can be evaluated.
-/// </summary>
+public enum Phase { Starting, SignedOut, NoSite, Loading, Error, Ready }
+
 public sealed class MainViewModel : ObservableObject
 {
     private const int BatchSize = 100;
 
-    private readonly DispatcherTimer _restoreTimer;
+    private readonly IRecycleBinService _service;
+    private readonly AppState _state;
     private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _siteSearchTimer;
+
+    private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _siteSearchCts;
 
     private bool _bulkUpdate;
     private int _selectedCount;
     private long _selectedBytes;
 
-    public ObservableCollection<RecycleItem> Items { get; }
-    public ICollectionView View { get; }
-
-    public MainViewModel()
+    public MainViewModel(IRecycleBinService service, AppState state)
     {
-        Items = new ObservableCollection<RecycleItem>(SampleData.Create());
-        foreach (var item in Items) item.PropertyChanged += OnItemPropertyChanged;
+        _service = service;
+        _state = state;
 
-        View = CollectionViewSource.GetDefaultView(Items);
-        View.Filter = o => Matches((RecycleItem)o);
+        _items = [];
+        _view = CreateView(_items);
 
-        EventCount = Items.Count(i => i.IsFromEvent);
-
-        _restoreTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(70) };
-        _restoreTimer.Tick += RestoreTick;
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         _toastTimer.Tick += (_, _) => { _toastTimer.Stop(); ToastVisible = false; };
+        _siteSearchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _siteSearchTimer.Tick += (_, _) => { _siteSearchTimer.Stop(); _ = SearchSitesAsync(); };
 
-        ReviewEventCommand = new RelayCommand(ReviewEvent);
-        DismissEventCommand = new RelayCommand(() => ShowEventCard = false);
+        ReviewEventCommand = new RelayCommand(ReviewEvent, () => HasEvent);
+        DismissEventCommand = new RelayCommand(() => { _eventDismissed = true; RaiseEventChanged(); });
         ClearEventFilterCommand = new RelayCommand(() => { EventOnly = false; ApplyFilter(); });
         ClearFiltersCommand = new RelayCommand(ClearFilters);
         ClearSelectionCommand = new RelayCommand(() => SetSelection(Items, false));
-        SelectAllCommand = new RelayCommand(() => AllMatchingSelected = true);
-        RestoreCommand = new RelayCommand(StartRestore, () => HasSelection && !IsRestoring);
+        SelectAllCommand = new RelayCommand(() => AllMatchingSelected = true, () => Phase == Phase.Ready);
+        RestoreCommand = new RelayCommand(() => _ = RestoreAsync(), () => HasSelection && !IsRestoring);
         CloseToastCommand = new RelayCommand(() => { _toastTimer.Stop(); ToastVisible = false; });
-
-        RefreshCounts();
+        RefreshCommand = new RelayCommand(() => _ = LoadAsync(), () => CurrentSite is not null && !IsRestoring && Phase != Phase.Loading);
+        StatusActionCommand = new RelayCommand(StatusAction);
+        SignOutCommand = new RelayCommand(() => _ = SignOutAsync(), () => IsSignedIn && !IsRestoring);
+        OpenSitePickerCommand = new RelayCommand(OpenSitePicker, () => IsSignedIn && !IsRestoring);
+        PickSiteCommand = new RelayCommand<SiteInfo>(s => _ = PickSiteAsync(s));
+        SubmitSiteQueryCommand = new RelayCommand(() => { if (SiteResults.FirstOrDefault() is { } s) _ = PickSiteAsync(s); });
     }
+
+    /// <summary>Completes once the first load finishes (or stops for sign-in). Used by the debug snapshot.</summary>
+    public Task Initialization { get; private set; } = Task.CompletedTask;
+
+    public void Start() => Initialization = InitializeAsync();
 
     // ---------------------------------------------------------------- commands
 
@@ -63,27 +71,424 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand SelectAllCommand { get; }
     public RelayCommand RestoreCommand { get; }
     public RelayCommand CloseToastCommand { get; }
+    public RelayCommand RefreshCommand { get; }
+    public RelayCommand StatusActionCommand { get; }
+    public RelayCommand SignOutCommand { get; }
+    public RelayCommand OpenSitePickerCommand { get; }
+    public RelayCommand<SiteInfo> PickSiteCommand { get; }
+    public RelayCommand SubmitSiteQueryCommand { get; }
+
+    // ---------------------------------------------------------------- phase / status panel
+
+    private Phase _phase = Phase.Starting;
+    public Phase Phase
+    {
+        get => _phase;
+        private set
+        {
+            if (!Set(ref _phase, value)) return;
+            OnPropertyChanged(nameof(ShowStatus));
+            OnPropertyChanged(nameof(IsLoading));
+            OnPropertyChanged(nameof(IsEmpty));
+            OnPropertyChanged(nameof(ShowList));
+            OnPropertyChanged(nameof(ShowEventCard));
+            OnPropertyChanged(nameof(ResultSummary));
+            OnPropertyChanged(nameof(AccessNote));
+            OnPropertyChanged(nameof(HasAccessNote));
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    public bool ShowStatus => Phase != Phase.Ready;
+    public bool ShowList => Phase == Phase.Ready;
+    public bool IsLoading => Phase is Phase.Loading or Phase.Starting;
+
+    private string _statusTitle = "";
+    public string StatusTitle { get => _statusTitle; private set => Set(ref _statusTitle, value); }
+
+    private string _statusDetail = "";
+    public string StatusDetail { get => _statusDetail; private set => Set(ref _statusDetail, value); }
+
+    private string? _statusActionText;
+    public string? StatusActionText
+    {
+        get => _statusActionText;
+        private set { if (Set(ref _statusActionText, value)) OnPropertyChanged(nameof(HasStatusAction)); }
+    }
+    public bool HasStatusAction => _statusActionText is not null;
+
+    private void SetStatus(Phase phase, string title, string detail, string? action = null)
+    {
+        StatusTitle = title;
+        StatusDetail = detail;
+        StatusActionText = action;
+        Phase = phase;
+    }
+
+    private void StatusAction()
+    {
+        switch (Phase)
+        {
+            case Phase.SignedOut:
+            case Phase.Error when !IsSignedIn:
+                _ = SignInAsync();
+                break;
+            case Phase.NoSite:
+                OpenSitePicker();
+                break;
+            case Phase.Error:
+                _ = LoadAsync();
+                break;
+        }
+    }
+
+    // ---------------------------------------------------------------- session
+
+    public bool IsDemo => _service.IsDemo;
+
+    private AccountInfo? _account;
+    public AccountInfo? Account
+    {
+        get => _account;
+        private set
+        {
+            if (!Set(ref _account, value)) return;
+            OnPropertyChanged(nameof(IsSignedIn));
+            OnPropertyChanged(nameof(AccountName));
+            OnPropertyChanged(nameof(AccountInitials));
+            OnPropertyChanged(nameof(AccountDetail));
+        }
+    }
+
+    public bool IsSignedIn => _account is not null;
+    public string AccountName => _account?.Name ?? "Not signed in";
+    public string AccountInitials => _account is null ? "?" : People.Initials(_account.Name);
+
+    public string AccountDetail =>
+        _account is null ? "Sign in to continue"
+        : IsDemo ? "Sample data"
+        : _isSiteAdmin is null ? _account.Username
+        : _isSiteAdmin == true ? "Signed in · Site collection admin" : "Signed in · Member";
+
+    private bool? _isSiteAdmin;
+
+    public string? AccessNote =>
+        _isSiteAdmin == false && Phase == Phase.Ready
+            ? "Showing this site's recycle bin as your permissions allow. Second-stage items and subsites need a site collection admin."
+            : null;
+    public bool HasAccessNote => AccessNote is not null;
+
+    private async Task InitializeAsync()
+    {
+        SetStatus(Phase.Starting, "Signing in…", "");
+        if (_state.SignedOut && !IsDemo)
+        {
+            ShowSignedOut();
+            return;
+        }
+        try
+        {
+            Account = await _service.SignInAsync(interactive: false, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            SetStatus(Phase.Error, "Couldn't sign in", ex.Message, "Try again");
+            return;
+        }
+        if (Account is null) { ShowSignedOut(); return; }
+        await AfterSignInAsync();
+    }
+
+    private async Task SignInAsync()
+    {
+        try
+        {
+            SetStatus(Phase.Starting, "Signing in…", "Finish signing in in the window that opened.");
+            Account = await _service.SignInAsync(interactive: true, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            SetStatus(Phase.Error, "Couldn't sign in", ex.Message, "Try again");
+            return;
+        }
+        if (Account is null) { ShowSignedOut(); return; }
+        _state.SignedOut = false;
+        _state.Save();
+        await AfterSignInAsync();
+    }
+
+    private async Task AfterSignInAsync()
+    {
+        // Demo mode opens straight onto a sample site.
+        if (IsDemo && _state.LastSiteUrl is null &&
+            (await _service.FindSitesAsync("", CancellationToken.None)).FirstOrDefault() is { } first)
+        {
+            _state.LastSiteUrl = first.Url;
+            _state.LastSiteTitle = first.Title;
+        }
+
+        if (_state.LastSiteUrl is { } url)
+        {
+            CurrentSite = new SiteInfo(url, _state.LastSiteTitle ?? url);
+            await LoadAsync();
+        }
+        else
+        {
+            SetStatus(Phase.NoSite, "Choose a site", "Pick the SharePoint site whose recycle bin you want to work with.", "Choose a site");
+            OpenSitePicker();
+        }
+    }
+
+    private async Task SignOutAsync()
+    {
+        _loadCts?.Cancel();
+        await _service.SignOutAsync();
+        _state.SignedOut = true;
+        _state.Save();
+        Account = null;
+        _isSiteAdmin = null;
+        CurrentSite = null;
+        ReplaceItems([]);
+        ShowSignedOut();
+    }
+
+    private void ShowSignedOut() =>
+        SetStatus(Phase.SignedOut, "Sign in to Microsoft 365",
+            "Recyclr works as you: it can see and restore only what your account can in SharePoint.", "Sign in");
+
+    // ---------------------------------------------------------------- site picker
+
+    private SiteInfo? _currentSite;
+    public SiteInfo? CurrentSite
+    {
+        get => _currentSite;
+        private set
+        {
+            if (!Set(ref _currentSite, value)) return;
+            OnPropertyChanged(nameof(SiteTitle));
+            OnPropertyChanged(nameof(SiteHost));
+            OnPropertyChanged(nameof(SiteInitial));
+        }
+    }
+
+    public string SiteTitle => _currentSite?.Title ?? "No site";
+    public string SiteHost => _currentSite?.Host ?? "Choose a site";
+    public string SiteInitial => _currentSite?.Initial ?? "?";
+
+    private bool _isSitePickerOpen;
+    public bool IsSitePickerOpen { get => _isSitePickerOpen; set => Set(ref _isSitePickerOpen, value); }
+
+    private string _siteQuery = "";
+    public string SiteQuery
+    {
+        get => _siteQuery;
+        set
+        {
+            if (!Set(ref _siteQuery, value)) return;
+            _siteSearchTimer.Stop();
+            _siteSearchTimer.Start();
+        }
+    }
+
+    public ObservableCollection<SiteInfo> SiteResults { get; } = [];
+
+    private bool _isSearchingSites;
+    public bool IsSearchingSites { get => _isSearchingSites; private set => Set(ref _isSearchingSites, value); }
+
+    private string? _siteSearchMessage;
+    public string? SiteSearchMessage
+    {
+        get => _siteSearchMessage;
+        private set { if (Set(ref _siteSearchMessage, value)) OnPropertyChanged(nameof(HasSiteSearchMessage)); }
+    }
+    public bool HasSiteSearchMessage => _siteSearchMessage is not null;
+
+    private void OpenSitePicker()
+    {
+        if (!IsSignedIn) return;
+        _siteQuery = "";
+        OnPropertyChanged(nameof(SiteQuery));
+        IsSitePickerOpen = true;
+        _ = SearchSitesAsync();
+    }
+
+    private async Task SearchSitesAsync()
+    {
+        _siteSearchCts?.Cancel();
+        var cts = _siteSearchCts = new CancellationTokenSource();
+        var query = _siteQuery.Trim();
+
+        SiteResults.Clear();
+        SiteSearchMessage = null;
+
+        // A pasted URL goes straight to that site.
+        if (query.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            SiteResults.Add(new SiteInfo(query.TrimEnd('/'), $"Open {query}", IsUnresolved: true));
+            return;
+        }
+
+        IsSearchingSites = true;
+        try
+        {
+            var sites = await _service.FindSitesAsync(query, cts.Token);
+            if (cts.IsCancellationRequested) return;
+            foreach (var s in sites) SiteResults.Add(s);
+            if (sites.Count == 0)
+                SiteSearchMessage = query.Length == 0
+                    ? "You aren't following any sites. Search by name, or paste a site URL."
+                    : "No sites match. Try another name, or paste the site URL.";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!cts.IsCancellationRequested) SiteSearchMessage = ex.Message;
+        }
+        finally
+        {
+            if (_siteSearchCts == cts) IsSearchingSites = false;
+        }
+    }
+
+    private async Task PickSiteAsync(SiteInfo site)
+    {
+        if (site.IsUnresolved)
+        {
+            try
+            {
+                IsSearchingSites = true;
+                site = await _service.ResolveSiteAsync(site.Url, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                SiteSearchMessage = ex.Message;
+                return;
+            }
+            finally { IsSearchingSites = false; }
+        }
+
+        IsSitePickerOpen = false;
+        CurrentSite = site;
+        _state.LastSiteUrl = site.Url;
+        _state.LastSiteTitle = site.Title;
+        _state.Save();
+        await LoadAsync();
+    }
+
+    // ---------------------------------------------------------------- loading
+
+    private async Task LoadAsync()
+    {
+        if (CurrentSite is not { } site) return;
+        _loadCts?.Cancel();
+        var cts = _loadCts = new CancellationTokenSource();
+
+        ReplaceItems([]);
+        SetStatus(Phase.Loading, "Loading recycle bin…", $"Reading {site.Title}");
+        try
+        {
+            var progress = new Progress<int>(n => { if (!cts.IsCancellationRequested) StatusDetail = $"{n:N0} items so far"; });
+            var snapshot = await _service.LoadAsync(site, progress, cts.Token);
+            if (cts.IsCancellationRequested) return;
+
+            _isSiteAdmin = snapshot.IsSiteAdmin;
+            OnPropertyChanged(nameof(AccountDetail));
+            ReplaceItems(snapshot.Items);
+            Phase = Phase.Ready;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (cts.IsCancellationRequested) return;
+            SetStatus(Phase.Error, "Couldn't load the recycle bin", ex.Message, "Try again");
+        }
+    }
+
+    // ---------------------------------------------------------------- items
+
+    private ObservableCollection<RecycleItem> _items;
+    public ObservableCollection<RecycleItem> Items => _items;
+
+    private ICollectionView _view;
+    public ICollectionView View { get => _view; private set => Set(ref _view, value); }
+
+    private ICollectionView CreateView(ObservableCollection<RecycleItem> items)
+    {
+        var view = new CollectionViewSource { Source = items }.View;
+        view.Filter = o => Matches((RecycleItem)o);
+        return view;
+    }
+
+    /// <summary>Swaps the whole list at once; adding 10k items one by one would refilter 10k times.</summary>
+    private void ReplaceItems(IReadOnlyList<RecycleItem> items)
+    {
+        foreach (var i in _items) i.PropertyChanged -= OnItemPropertyChanged;
+        _items = new ObservableCollection<RecycleItem>(items);
+        foreach (var i in _items) i.PropertyChanged += OnItemPropertyChanged;
+        OnPropertyChanged(nameof(Items));
+        View = CreateView(_items);
+
+        _event = DeletionEventDetector.Detect(_items, Format.Now);
+        foreach (var i in _items) i.IsFromEvent = false;
+        if (_event is not null) foreach (var i in _event.Items) i.IsFromEvent = true;
+        _eventDismissed = false;
+        _eventOnly = false;
+        OnPropertyChanged(nameof(EventOnly));
+        RaiseEventChanged();
+
+        _selectedCount = 0;
+        _selectedBytes = 0;
+        RaiseSelectionChanged();
+        RefreshCounts();
+    }
 
     // ---------------------------------------------------------------- event card
 
-    public int EventCount { get; }
+    private DeletionEvent? _event;
+    private bool _eventDismissed;
 
-    public string EventSummary =>
-        $"{EventCount:N0} items were deleted from {SampleData.EventFolderName} in under 8 minutes by " +
-        $"{SampleData.Jamie.Name}'s OneDrive sync client, yesterday at {SampleData.EventStart:h:mm tt}.";
+    public bool HasEvent => _event is not null;
+    public bool ShowEventCard => _event is not null && !_eventDismissed && Phase == Phase.Ready;
+    public int EventCount => _event?.Items.Count ?? 0;
 
-    public string EventChipText => $"Mass deletion · {SampleData.EventStart:MMM d}";
+    public string EventSummary
+    {
+        get
+        {
+            if (_event is not { } e) return "";
+            var minutes = (e.End - e.Start).TotalMinutes;
+            var span = minutes < 1 ? "in under a minute" : $"in {Math.Ceiling(minutes):0} minutes";
+            return $"{e.Items.Count:N0} items were deleted from {e.FolderName} {span} by {e.Person.Name}, {When(e.Start)}.";
+        }
+    }
 
-    private bool _showEventCard = true;
-    public bool ShowEventCard { get => _showEventCard; set => Set(ref _showEventCard, value); }
+    public string EventChipText => _event is { } e ? $"Mass deletion · {e.Start:MMM d}" : "";
+
+    private static string When(DateTime t) => (Format.Now.Date - t.Date).Days switch
+    {
+        0 => $"today at {t:h:mm tt}",
+        1 => $"yesterday at {t:h:mm tt}",
+        _ => $"on {t:MMM d} at {t:h:mm tt}",
+    };
+
+    private void RaiseEventChanged()
+    {
+        OnPropertyChanged(nameof(HasEvent));
+        OnPropertyChanged(nameof(ShowEventCard));
+        OnPropertyChanged(nameof(EventCount));
+        OnPropertyChanged(nameof(EventSummary));
+        OnPropertyChanged(nameof(EventChipText));
+    }
 
     private void ReviewEvent()
     {
+        if (_event is null) return;
         _searchText = "";
         OnPropertyChanged(nameof(SearchText));
         SetStage(0);
         EventOnly = true;
-        ShowEventCard = false;
+        _eventDismissed = true;
+        RaiseEventChanged();
         ApplyFilter();
         AllMatchingSelected = true;
     }
@@ -147,10 +552,13 @@ public sealed class MainViewModel : ObservableObject
     private int _filteredCount;
     public int FilteredCount { get => _filteredCount; private set => Set(ref _filteredCount, value); }
 
-    public bool IsEmpty => FilteredCount == 0;
+    public bool IsEmpty => Phase == Phase.Ready && FilteredCount == 0;
+    public bool IsBinEmpty => TotalCount == 0;
+    public string EmptyTitle => IsBinEmpty ? "The recycle bin is empty" : "Nothing matches";
+    public string EmptyDetail => IsBinEmpty ? "Nothing has been deleted here in the last 93 days." : "Try another search, or clear the filters.";
 
-    public string ResultSummary => FilteredCount == TotalCount
-        ? $"{TotalCount:N0} items"
+    public string ResultSummary => Phase != Phase.Ready ? ""
+        : FilteredCount == TotalCount ? $"{TotalCount:N0} items"
         : $"{FilteredCount:N0} of {TotalCount:N0} items";
 
     private void RefreshCounts()
@@ -159,6 +567,9 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(TotalCount));
         OnPropertyChanged(nameof(TotalSizeText));
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(IsBinEmpty));
+        OnPropertyChanged(nameof(EmptyTitle));
+        OnPropertyChanged(nameof(EmptyDetail));
         OnPropertyChanged(nameof(ResultSummary));
         OnPropertyChanged(nameof(AllMatchingSelected));
     }
@@ -225,17 +636,30 @@ public sealed class MainViewModel : ObservableObject
         CommandManager.InvalidateRequerySuggested();
     }
 
-    // ---------------------------------------------------------------- restore (simulated)
-
-    private List<RecycleItem> _queue = [];
-    private int _done;
-    private int _batches;
+    // ---------------------------------------------------------------- restore
 
     private bool _isRestoring;
-    public bool IsRestoring { get => _isRestoring; private set => Set(ref _isRestoring, value); }
+    public bool IsRestoring
+    {
+        get => _isRestoring;
+        private set { if (Set(ref _isRestoring, value)) CommandManager.InvalidateRequerySuggested(); }
+    }
 
     private bool _restoreDone;
-    public bool RestoreDone { get => _restoreDone; private set => Set(ref _restoreDone, value); }
+    public bool RestoreDone
+    {
+        get => _restoreDone;
+        private set { if (Set(ref _restoreDone, value)) OnPropertyChanged(nameof(RestoreSucceeded)); }
+    }
+
+    private bool _restoreHadErrors;
+    public bool RestoreHadErrors
+    {
+        get => _restoreHadErrors;
+        private set { if (Set(ref _restoreHadErrors, value)) OnPropertyChanged(nameof(RestoreSucceeded)); }
+    }
+
+    public bool RestoreSucceeded => _restoreDone && !_restoreHadErrors;
 
     private bool _toastVisible;
     public bool ToastVisible { get => _toastVisible; private set => Set(ref _toastVisible, value); }
@@ -249,54 +673,82 @@ public sealed class MainViewModel : ObservableObject
     private string _restoreDetail = "";
     public string RestoreDetail { get => _restoreDetail; private set => Set(ref _restoreDetail, value); }
 
-    private void StartRestore()
+    private async Task RestoreAsync()
     {
-        // Folders first so children have somewhere to land, shallowest paths first.
-        _queue = Items.Where(i => i.IsSelected)
-                      .OrderByDescending(i => i.IsFolder)
-                      .ThenBy(i => i.Location.Length)
-                      .ToList();
-        if (_queue.Count == 0) return;
+        if (CurrentSite is not { } site) return;
 
-        SetSelection(_queue, false);
-        _done = 0;
-        _batches = (int)Math.Ceiling(_queue.Count / (double)BatchSize);
+        // Folders first so children have somewhere to land, shallowest paths first.
+        var queue = Items.Where(i => i.IsSelected)
+                         .OrderByDescending(i => i.IsFolder)
+                         .ThenBy(i => i.Location.Length)
+                         .ToList();
+        if (queue.Count == 0) return;
+
+        SetSelection(queue, false);
+        int batches = (int)Math.Ceiling(queue.Count / (double)BatchSize);
+        int processed = 0, restored = 0;
+        var failures = new List<RestoreFailure>();
+        string? stoppedBecause = null;
 
         _toastTimer.Stop();
         RestoreDone = false;
+        RestoreHadErrors = false;
         IsRestoring = true;
         RestoreProgress = 0;
-        RestoreTitle = $"Restoring {_queue.Count:N0} items";
-        RestoreDetail = $"Batch 1 of {_batches} · folders first";
+        RestoreTitle = $"Restoring {queue.Count:N0} items";
+        RestoreDetail = $"Batch 1 of {batches} · {(queue[0].IsFolder ? "folders first" : "files")}";
         ToastVisible = true;
-        _restoreTimer.Start();
-    }
 
-    private void RestoreTick(object? sender, EventArgs e)
-    {
-        var take = Math.Min(BatchSize, _queue.Count - _done);
-        for (int k = 0; k < take; k++)
+        for (int b = 0; b < batches; b++)
         {
-            var item = _queue[_done + k];
-            item.PropertyChanged -= OnItemPropertyChanged;
-            Items.Remove(item);
+            var batch = queue.GetRange(b * BatchSize, Math.Min(BatchSize, queue.Count - b * BatchSize));
+            RestoreDetail = $"Batch {b + 1} of {batches} · {(batch[0].IsFolder ? "folders first" : "files")}";
+            try
+            {
+                var result = await _service.RestoreAsync(site, batch, CancellationToken.None);
+                foreach (var item in result.Restored)
+                {
+                    item.PropertyChanged -= OnItemPropertyChanged;
+                    Items.Remove(item);
+                }
+                restored += result.Restored.Count;
+                failures.AddRange(result.Failed);
+            }
+            catch (Exception ex)
+            {
+                // Network loss, expired consent and the like: stop rather than fail every remaining item.
+                stoppedBecause = ex.Message;
+                failures.AddRange(queue.Skip(processed).Select(i => new RestoreFailure(i, ex.Message)));
+                break;
+            }
+            processed += batch.Count;
+            RestoreProgress = processed / (double)queue.Count;
+            RefreshCounts();
         }
-        _done += take;
 
-        RestoreProgress = _done / (double)_queue.Count;
-        var batch = Math.Min(_batches, _done / BatchSize + 1);
-        var phase = _queue[_done - 1].IsFolder ? "folders first" : "files";
-        RestoreDetail = $"Batch {batch} of {_batches} · {phase}";
-        RefreshCounts();
-
-        if (_done < _queue.Count) return;
-
-        _restoreTimer.Stop();
         IsRestoring = false;
         RestoreDone = true;
-        RestoreTitle = $"Restored {_queue.Count:N0} items";
-        RestoreDetail = "Everything is back in its original location";
+        RestoreHadErrors = failures.Count > 0;
+
+        if (failures.Count == 0)
+        {
+            RestoreTitle = $"Restored {restored:N0} items";
+            RestoreDetail = "Everything is back in its original location";
+            _toastTimer.Start();
+        }
+        else
+        {
+            // Leave what didn't restore selected, so retrying is one click.
+            SetSelection(failures.Select(f => f.Item), true);
+            RestoreTitle = $"Restored {restored:N0} of {queue.Count:N0} items";
+            RestoreDetail = stoppedBecause is not null
+                ? $"Stopped: {stoppedBecause}"
+                : $"{failures.Count:N0} couldn't be restored and are still selected. First error: {failures[0].Message}";
+        }
+
         if (EventOnly && FilteredCount == 0) { EventOnly = false; ApplyFilter(); }
-        _toastTimer.Start();
+        if (!Items.Any(i => i.IsFromEvent)) _event = null;
+        RaiseEventChanged();
+        RefreshCounts();
     }
 }

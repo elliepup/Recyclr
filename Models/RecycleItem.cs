@@ -15,10 +15,53 @@ public sealed record FileKind(string Label, Brush Background, Brush Foreground)
     public static readonly FileKind Image = new("PNG", Palette.B("#F1EAFB"), Palette.B("#7442C8"));
     public static readonly FileKind Mail = new("MSG", Palette.B("#E6F2FA"), Palette.B("#0F6CBD"));
     public static readonly FileKind Folder = new("", Palette.B("#FCF1D8"), Palette.B("#B7791F"));
+
+    private static readonly Dictionary<string, FileKind> ByLabel = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Picks a kind from the file extension; unknown types get a neutral badge.</summary>
+    public static FileKind FromName(string name)
+    {
+        var dot = name.LastIndexOf('.');
+        var ext = dot >= 0 && dot < name.Length - 1 ? name[(dot + 1)..].ToLowerInvariant() : "";
+        return ext switch
+        {
+            "xlsx" => Excel,
+            "xls" or "xlsm" or "xlsb" => Tinted(ext, Excel),
+            "docx" => Word,
+            "doc" or "docm" or "rtf" => Tinted(ext, Word),
+            "pptx" => PowerPoint,
+            "ppt" or "pptm" => Tinted(ext, PowerPoint),
+            "pdf" => Pdf,
+            "csv" => Csv,
+            "png" => Image,
+            "jpg" or "jpeg" or "gif" or "bmp" or "heic" or "webp" or "tif" or "tiff" or "svg" => Tinted(ext, Image),
+            "msg" => Mail,
+            "eml" => Tinted(ext, Mail),
+            "" => Other("FILE"),
+            _ => Other(ext),
+        };
+    }
+
+    /// <summary>A neutral badge with a short label, e.g. "ZIP", "ITEM".</summary>
+    public static FileKind Other(string label) => Tinted(label, Csv);
+
+    private static FileKind Tinted(string label, FileKind like)
+    {
+        label = label.ToUpperInvariant();
+        if (label.Length > 4) label = label[..4];
+        lock (ByLabel)
+        {
+            if (!ByLabel.TryGetValue(label, out var kind))
+                ByLabel[label] = kind = new FileKind(label, like.Background, like.Foreground);
+            return kind;
+        }
+    }
 }
 
 public sealed class RecycleItem : ObservableObject
 {
+    /// <summary>SharePoint recycle bin item id (a GUID).</summary>
+    public string Id { get; init; } = "";
     public required string Name { get; init; }
     public required string Location { get; init; }
     public required Person DeletedBy { get; init; }
@@ -26,10 +69,11 @@ public sealed class RecycleItem : ObservableObject
     public required FileKind Kind { get; init; }
     public long SizeBytes { get; init; }
     public bool IsFolder { get; init; }
-    public int FolderItemCount { get; init; }
+    /// <summary>Known for sample data only; SharePoint doesn't report it for recycled folders.</summary>
+    public int? FolderItemCount { get; init; }
     public int Stage { get; init; } = 1;
     public bool ViaSync { get; init; }
-    public bool IsFromEvent { get; init; }
+    public bool IsFromEvent { get; set; }
 
     private bool _isSelected;
     public bool IsSelected
@@ -40,7 +84,8 @@ public sealed class RecycleItem : ObservableObject
 
     public bool IsFile => !IsFolder;
     public bool IsSecondStage => Stage == 2;
-    public string? Subtitle => IsFolder ? $"Folder · {FolderItemCount:N0} items" : null;
+    public string? Subtitle => !IsFolder ? null
+        : FolderItemCount is int n ? $"Folder · {n:N0} items" : "Folder";
     public string SizeText => IsFolder ? "—" : Format.Bytes(SizeBytes);
     public string DeletedText => Format.Relative(DeletedAt);
     public string DeletedTooltip => DeletedAt.ToString("dddd, MMMM d, yyyy 'at' h:mm tt");
@@ -58,8 +103,9 @@ public static class Palette
 
 public static class Format
 {
-    // Fixed "now" so the mock data reads consistently.
-    public static readonly DateTime Now = new(2026, 12, 1, 9, 12, 0);
+    /// <summary>Replaceable so sample data can pin "now" to a fixed moment.</summary>
+    public static Func<DateTime> Clock { get; set; } = () => DateTime.Now;
+    public static DateTime Now => Clock();
 
     public static string Bytes(long bytes)
     {
@@ -73,10 +119,11 @@ public static class Format
 
     public static string Relative(DateTime t)
     {
-        var days = (Now.Date - t.Date).Days;
+        var now = Now;
+        var days = (now.Date - t.Date).Days;
         if (days == 0) return $"Today, {t:h:mm tt}";
         if (days == 1) return $"Yesterday, {t:h:mm tt}";
         if (days < 7) return $"{t:dddd}, {t:h:mm tt}";
-        return t.Year == Now.Year ? t.ToString("MMM d") : t.ToString("MMM d, yyyy");
+        return t.Year == now.Year ? t.ToString("MMM d") : t.ToString("MMM d, yyyy");
     }
 }

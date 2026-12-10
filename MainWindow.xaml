@@ -160,8 +160,9 @@
                     </StackPanel>
 
                     <!-- Site switcher -->
-                    <Button DockPanel.Dock="Top" Style="{StaticResource Btn.Ghost}" Height="50" Margin="0,10,0,0"
-                            Padding="8,0" HorizontalContentAlignment="Stretch" ToolTip="Switch site">
+                    <Button x:Name="SiteButton" DockPanel.Dock="Top" Style="{StaticResource Btn.Ghost}" Height="50" Margin="0,10,0,0"
+                            Padding="8,0" HorizontalContentAlignment="Stretch" ToolTip="Switch site"
+                            Command="{Binding OpenSitePickerCommand}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -169,18 +170,78 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <Border Width="30" Height="30" CornerRadius="8" Background="#E3F2EA">
-                                <TextBlock Text="F" FontSize="13" FontWeight="SemiBold" Foreground="#23704A"
+                                <TextBlock Text="{Binding SiteInitial}" FontSize="13" FontWeight="SemiBold" Foreground="#23704A"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <StackPanel Grid.Column="1" Margin="10,0,6,0" VerticalAlignment="Center">
-                                <TextBlock Text="Finance" Foreground="{StaticResource Brush.Text}"/>
-                                <TextBlock Text="contoso.sharepoint.com" FontSize="11.5" FontWeight="Normal"
+                                <TextBlock Text="{Binding SiteTitle}" Foreground="{StaticResource Brush.Text}"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding SiteHost}" FontSize="11.5" FontWeight="Normal"
                                            Foreground="{StaticResource Brush.TextTertiary}" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                             <TextBlock Grid.Column="2" Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9"
                                        Foreground="{StaticResource Brush.TextTertiary}"/>
                         </Grid>
                     </Button>
+
+                    <!-- Site picker: followed sites, search, or a pasted URL -->
+                    <Popup DockPanel.Dock="Top" PlacementTarget="{Binding ElementName=SiteButton}" Placement="Bottom"
+                           VerticalOffset="4" HorizontalOffset="-8" StaysOpen="False" AllowsTransparency="True"
+                           PopupAnimation="Fade" Opened="SitePicker_Opened"
+                           IsOpen="{Binding IsSitePickerOpen, Mode=TwoWay}">
+                        <Border Width="340" Margin="8,0,20,24" Padding="8" CornerRadius="12" BorderThickness="1"
+                                Background="{StaticResource Brush.Surface}" BorderBrush="{StaticResource Brush.Border}">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.14" Color="#000000"/>
+                            </Border.Effect>
+                            <StackPanel>
+                                <TextBox x:Name="SiteSearchBox" Style="{StaticResource Input.Search}"
+                                         Tag="Search sites or paste a URL"
+                                         Text="{Binding SiteQuery, UpdateSourceTrigger=PropertyChanged}">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Return" Command="{Binding SubmitSiteQueryCommand}"/>
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                                <TextBlock Text="Searching…" Margin="8,10,8,4" FontSize="12"
+                                           Foreground="{StaticResource Brush.TextTertiary}"
+                                           Visibility="{Binding IsSearchingSites, Converter={StaticResource BoolToVis}}"/>
+                                <TextBlock Text="{Binding SiteSearchMessage}" Margin="8,10,8,4" FontSize="12" TextWrapping="Wrap"
+                                           Foreground="{StaticResource Brush.TextSecondary}"
+                                           Visibility="{Binding HasSiteSearchMessage, Converter={StaticResource BoolToVis}}"/>
+                                <ScrollViewer MaxHeight="320" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                                    <ItemsControl ItemsSource="{Binding SiteResults}" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource Btn.Ghost}" Height="44" Padding="8,0"
+                                                        HorizontalContentAlignment="Stretch" FontWeight="Normal"
+                                                        Command="{Binding DataContext.PickSiteCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                        CommandParameter="{Binding}">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Border Width="26" Height="26" CornerRadius="7" Background="{StaticResource Brush.SurfaceSunken}">
+                                                            <TextBlock Text="{Binding Initial}" FontSize="12" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource Brush.TextSecondary}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource Brush.Text}" TextTrimming="CharacterEllipsis"/>
+                                                            <TextBlock Text="{Binding Url}" FontSize="11.5" TextTrimming="CharacterEllipsis"
+                                                                       Foreground="{StaticResource Brush.TextTertiary}"/>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
 
                     <TextBlock DockPanel.Dock="Top" Text="Library" Margin="10,22,0,6" FontSize="11.5"
                                FontWeight="SemiBold" Foreground="{StaticResource Brush.TextTertiary}"/>
@@ -211,7 +272,8 @@
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE9D9;" FontSize="14"/>
                                 <TextBlock Grid.Column="1" Text="Deletion events" VerticalAlignment="Center"/>
                                 <Border Grid.Column="2" Background="{StaticResource Brush.WarnIconBg}" CornerRadius="8"
-                                        Padding="6,1" VerticalAlignment="Center">
+                                        Padding="6,1" VerticalAlignment="Center"
+                                        Visibility="{Binding HasEvent, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="1" FontSize="11" FontWeight="SemiBold"
                                                Foreground="{StaticResource Brush.Warn}"/>
                                 </Border>
@@ -246,21 +308,26 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <Grid Width="30" Height="30">
                                 <Border CornerRadius="15" Background="#E9E3DA">
-                                    <TextBlock Text="AM" FontSize="11" FontWeight="SemiBold" Foreground="#6B5A43"
+                                    <TextBlock Text="{Binding AccountInitials}" FontSize="11" FontWeight="SemiBold" Foreground="#6B5A43"
                                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                                 <Border Width="10" Height="10" CornerRadius="5" Background="{StaticResource Brush.Online}"
+                                        Visibility="{Binding IsSignedIn, Converter={StaticResource BoolToVis}}"
                                         BorderBrush="{StaticResource Brush.Sidebar}" BorderThickness="2"
                                         HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-1,-1"/>
                             </Grid>
                             <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                <TextBlock Text="Alex Morgan" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="Signed in · Site owner" FontSize="11.5"
+                                <TextBlock Text="{Binding AccountName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding AccountDetail}" FontSize="11.5" ToolTip="{Binding AccountDetail}"
                                            Foreground="{StaticResource Brush.TextTertiary}" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
+                            <Button Grid.Column="2" Style="{StaticResource Btn.Icon}" Margin="4,0,-4,0" FontSize="12"
+                                    Content="&#xE7E8;" ToolTip="Sign out" Command="{Binding SignOutCommand}"
+                                    Visibility="{Binding IsSignedIn, Converter={StaticResource BoolToVis}}"/>
                         </Grid>
                     </StackPanel>
 
@@ -281,7 +348,7 @@
                 <!-- Caption: breadcrumb + window controls -->
                 <TextBlock Margin="32,6,0,0" VerticalAlignment="Center" FontSize="12"
                            Foreground="{StaticResource Brush.TextTertiary}">
-                    <Run Text="Finance"/><Run Text="   /   " Foreground="{StaticResource Brush.BorderStrong}"/><Run Text="Shared Documents"/><Run Text="   /   " Foreground="{StaticResource Brush.BorderStrong}"/><Run Text="Recycle bin" Foreground="{StaticResource Brush.TextSecondary}"/>
+                    <Run Text="{Binding SiteTitle, Mode=OneWay}"/><Run Text="   /   " Foreground="{StaticResource Brush.BorderStrong}"/><Run Text="Recycle bin" Foreground="{StaticResource Brush.TextSecondary}"/>
                 </TextBlock>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
                     <Button Style="{StaticResource Btn.Caption}" Click="Minimize_Click" Content="&#xE921;"/>
@@ -300,9 +367,13 @@
                     <StackPanel>
                         <TextBlock Text="Recycle bin" FontFamily="{StaticResource Font.Display}" FontSize="26"
                                    FontWeight="SemiBold"/>
-                        <TextBlock Margin="0,4,0,0" Foreground="{StaticResource Brush.TextTertiary}">
+                        <TextBlock Margin="0,4,0,0" Foreground="{StaticResource Brush.TextTertiary}"
+                                   Visibility="{Binding ShowList, Converter={StaticResource BoolToVis}}">
                             <Run Text="{Binding TotalCount, Mode=OneWay, StringFormat={}{0:N0} items}"/><Run Text="  ·  "/><Run Text="{Binding TotalSizeText, Mode=OneWay}"/><Run Text="  ·  Kept for 93 days before permanent deletion"/>
                         </TextBlock>
+                        <TextBlock Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap" Text="{Binding AccessNote}"
+                                   Foreground="{StaticResource Brush.WarnBody}"
+                                   Visibility="{Binding HasAccessNote, Converter={StaticResource BoolToVis}}"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
                         <Button Style="{StaticResource Btn}" Margin="0,0,8,0">
@@ -311,7 +382,7 @@
                                 <TextBlock Text="Export"/>
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource Btn}">
+                        <Button Style="{StaticResource Btn}" Command="{Binding RefreshCommand}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="12" Margin="0,0,8,0"/>
                                 <TextBlock Text="Refresh"/>
@@ -445,6 +516,7 @@
                         </Border>
 
                         <ItemsControl Grid.Row="1" ItemsSource="{Binding View}"
+                                      Visibility="{Binding ShowList, Converter={StaticResource BoolToVis}}"
                                       ItemTemplate="{StaticResource RowTemplate}"
                                       VirtualizingPanel.IsVirtualizing="True"
                                       VirtualizingPanel.VirtualizationMode="Recycling"
@@ -474,12 +546,54 @@
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" FontSize="16"
                                            Foreground="{StaticResource Brush.TextTertiary}" HorizontalAlignment="Center"/>
                             </Border>
-                            <TextBlock Text="Nothing matches" Margin="0,14,0,0" FontWeight="SemiBold"
+                            <TextBlock Text="{Binding EmptyTitle}" Margin="0,14,0,0" FontWeight="SemiBold"
                                        HorizontalAlignment="Center"/>
-                            <TextBlock Text="Try another search, or clear the filters." Margin="0,4,0,0"
+                            <TextBlock Text="{Binding EmptyDetail}" Margin="0,4,0,0"
                                        Foreground="{StaticResource Brush.TextTertiary}" HorizontalAlignment="Center"/>
-                            <Button Style="{StaticResource Btn}" Content="Clear filters" Margin="0,16,0,0"
-                                    HorizontalAlignment="Center" Command="{Binding ClearFiltersCommand}"/>
+                            <Button Content="Clear filters" Margin="0,16,0,0"
+                                    HorizontalAlignment="Center" Command="{Binding ClearFiltersCommand}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource Btn}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsBinEmpty}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Status: signing in, choosing a site, loading, errors -->
+                        <StackPanel Grid.Row="1" MaxWidth="420" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Visibility="{Binding ShowStatus, Converter={StaticResource BoolToVis}}">
+                            <Grid Width="28" Height="28" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5"
+                                  Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}">
+                                <Grid.RenderTransform>
+                                    <RotateTransform x:Name="StatusSpin"/>
+                                </Grid.RenderTransform>
+                                <Grid.Triggers>
+                                    <EventTrigger RoutedEvent="Loaded">
+                                        <BeginStoryboard>
+                                            <Storyboard RepeatBehavior="Forever">
+                                                <DoubleAnimation Storyboard.TargetName="StatusSpin" Storyboard.TargetProperty="Angle"
+                                                                 From="0" To="360" Duration="0:0:0.8"/>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </EventTrigger>
+                                </Grid.Triggers>
+                                <Ellipse Stroke="{StaticResource Brush.SurfaceSunken}" StrokeThickness="2.5"/>
+                                <Path Data="M 14,1.25 A 12.75,12.75 0 0 1 26.75,14" Stroke="{StaticResource Brush.Accent}"
+                                      StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Grid>
+                            <TextBlock Text="{Binding StatusTitle}" Margin="0,14,0,0" FontWeight="SemiBold"
+                                       HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding StatusDetail}" Margin="0,4,0,0" TextAlignment="Center" TextWrapping="Wrap"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Foreground="{StaticResource Brush.TextTertiary}" HorizontalAlignment="Center"/>
+                            <Button Style="{StaticResource Btn.Primary}" Content="{Binding StatusActionText}" Margin="0,16,0,0"
+                                    HorizontalAlignment="Center" Command="{Binding StatusActionCommand}"
+                                    Visibility="{Binding HasStatusAction, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -624,15 +738,21 @@
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                     </Grid>
                     <Border Width="20" Height="20" CornerRadius="10" VerticalAlignment="Top" Margin="0,1,0,0"
+                            Background="{StaticResource Brush.Warn}"
+                            Visibility="{Binding RestoreHadErrors, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="!" FontSize="12" FontWeight="Bold" Foreground="White"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <Border Width="20" Height="20" CornerRadius="10" VerticalAlignment="Top" Margin="0,1,0,0"
                             Background="{StaticResource Brush.Success}"
-                            Visibility="{Binding RestoreDone, Converter={StaticResource BoolToVis}}">
+                            Visibility="{Binding RestoreSucceeded, Converter={StaticResource BoolToVis}}">
                         <TextBlock Style="{StaticResource Icon}" Text="&#xE73E;" FontSize="10" Foreground="White"
                                    HorizontalAlignment="Center"/>
                     </Border>
 
                     <StackPanel Grid.Column="1" Margin="12,0,8,0">
                         <TextBlock Text="{Binding RestoreTitle}" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular"/>
-                        <TextBlock Text="{Binding RestoreDetail}" Margin="0,2,0,0" FontSize="12"
+                        <TextBlock Text="{Binding RestoreDetail}" Margin="0,2,0,0" FontSize="12" TextWrapping="Wrap"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{StaticResource Brush.TextTertiary}"/>
                     </StackPanel>
@@ -651,8 +771,11 @@
                                 <Style TargetType="Border">
                                     <Setter Property="Background" Value="{StaticResource Brush.Accent}"/>
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding RestoreDone}" Value="True">
+                                        <DataTrigger Binding="{Binding RestoreSucceeded}" Value="True">
                                             <Setter Property="Background" Value="{StaticResource Brush.Success}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding RestoreHadErrors}" Value="True">
+                                            <Setter Property="Background" Value="{StaticResource Brush.Warn}"/>
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>

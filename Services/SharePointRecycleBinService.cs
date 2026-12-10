@@ -1,0 +1,296 @@
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Recyclr.Models;
+
+namespace Recyclr.Services;
+
+/// <summary>
+/// Live implementation. Microsoft Graph for sign-in identity and finding sites;
+/// SharePoint REST for the recycle bin itself, since that is where bulk restore lives.
+/// </summary>
+public sealed class SharePointRecycleBinService : IRecycleBinService
+{
+    // SharePoint's cap per GetRecycleBinItems call; PnP PowerShell pages the same way.
+    private const int PageSize = 5000;
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        NumberHandling = JsonNumberHandling.AllowReadingFromString,
+    };
+
+    private readonly AppConfig _config;
+    private readonly AuthService _auth;
+    private readonly HttpClient _http;
+
+    // Site collection admins use the site collection bin (both stages, every subsite);
+    // everyone else uses the web's bin, which is all SharePoint lets them read.
+    private readonly Dictionary<string, string> _scopeBySite = new(StringComparer.OrdinalIgnoreCase);
+
+    public SharePointRecycleBinService(AppConfig config, Func<IntPtr> owner)
+    {
+        _config = config;
+        _auth = new AuthService(config, owner);
+        _http = new HttpClient(new ThrottlingHandler(new HttpClientHandler())) { Timeout = TimeSpan.FromSeconds(100) };
+        // Decorated traffic is throttled less aggressively by SharePoint Online.
+        _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "NONISV|Recyclr|Recyclr/0.1");
+    }
+
+    public bool IsDemo => false;
+
+    // ------------------------------------------------------------------ account
+
+    public async Task<AccountInfo?> SignInAsync(bool interactive, CancellationToken ct)
+    {
+        var result = await _auth.AcquireAsync(AuthService.GraphScopes, interactive, ct, selectAccount: interactive);
+        if (result is null) return null;
+        var name = result.ClaimsPrincipal?.FindFirst("name")?.Value;
+        return new AccountInfo(string.IsNullOrWhiteSpace(name) ? result.Account.Username : name, result.Account.Username);
+    }
+
+    public Task SignOutAsync() => _auth.SignOutAsync();
+
+    // ------------------------------------------------------------------ sites
+
+    public async Task<IReadOnlyList<SiteInfo>> FindSitesAsync(string query, CancellationToken ct)
+    {
+        var path = string.IsNullOrWhiteSpace(query)
+            ? "me/followedSites?$select=webUrl,displayName"
+            : $"sites?search={Uri.EscapeDataString(query.Trim())}&$select=webUrl,displayName&$top=25";
+        var page = await GraphGetAsync<ODataPage<GraphSite>>(path, ct);
+        return page.Value
+            .Where(s => !string.IsNullOrEmpty(s.WebUrl))
+            .Select(s => new SiteInfo(s.WebUrl!.TrimEnd('/'), s.DisplayName ?? s.WebUrl!))
+            .ToList();
+    }
+
+    public async Task<SiteInfo> ResolveSiteAsync(string url, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            throw new ServiceException("That doesn't look like a SharePoint site URL.");
+
+        // Keep only the site collection part: /sites/x, /teams/x, /personal/x, or the root.
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var sitePath = segments.Length >= 2 && segments[0].ToLowerInvariant() is "sites" or "teams" or "personal"
+            ? $"/{segments[0]}/{segments[1]}"
+            : "";
+        var graphPath = sitePath.Length == 0 ? $"sites/{uri.Host}" : $"sites/{uri.Host}:{sitePath}";
+
+        var site = await GraphGetAsync<GraphSite>($"{graphPath}?$select=webUrl,displayName", ct);
+        var webUrl = (site.WebUrl ?? $"https://{uri.Host}{sitePath}").TrimEnd('/');
+        return new SiteInfo(webUrl, site.DisplayName ?? webUrl);
+    }
+
+    // ------------------------------------------------------------------ recycle bin
+
+    public async Task<RecycleBinSnapshot> LoadAsync(SiteInfo site, IProgress<int>? progress, CancellationToken ct)
+    {
+        var isAdmin = await IsSiteAdminAsync(site, ct);
+        var scope = isAdmin ? "site" : "web";
+        _scopeBySite[site.Url] = scope;
+
+        var sitePath = new Uri(site.Url).AbsolutePath.TrimEnd('/');
+        var items = new List<RecycleItem>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pagingInfo = "";
+
+        while (true)
+        {
+            // orderBy=0 (default), itemState=0 (both stages). pagingInfo is built from the
+            // previous page's last item, the same format PnP PowerShell uses.
+            var url = $"_api/{scope}/GetRecycleBinItems(rowLimit={PageSize},isAscending=false,orderBy=0,itemState=0,pagingInfo=@p)" +
+                      $"?@p={Uri.EscapeDataString(ODataString(pagingInfo))}";
+            using var response = await SharePointSendAsync(site, HttpMethod.Get, url, null, ct);
+            if (!response.IsSuccessStatusCode) throw await ErrorFromAsync(response, ct);
+            var page = await response.Content.ReadFromJsonAsync<ODataPage<SpRecycleBinItem>>(Json, ct)
+                       ?? new ODataPage<SpRecycleBinItem>();
+
+            int added = 0;
+            foreach (var raw in page.Value)
+            {
+                if (!seen.Add(raw.Id)) continue;
+                items.Add(Map(raw, sitePath));
+                added++;
+            }
+            progress?.Report(items.Count);
+
+            // A short page is the last one; a page of only repeats means paging isn't advancing.
+            if (page.Value.Count < PageSize || added == 0) break;
+            var last = page.Value[^1];
+            pagingInfo = $"id={last.Id}&title={WebUtility.UrlEncode(last.Title ?? last.LeafName ?? "")}";
+        }
+
+        items.Sort((a, b) => b.DeletedAt.CompareTo(a.DeletedAt));
+        return new RecycleBinSnapshot(items, isAdmin);
+    }
+
+    public async Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, CancellationToken ct)
+    {
+        var scope = _scopeBySite.GetValueOrDefault(site.Url, "web");
+
+        var body = new { ids = batch.Select(i => i.Id).ToArray() };
+        using (var response = await SharePointSendAsync(site, HttpMethod.Post, $"_api/{scope}/RecycleBin/RestoreByIds", body, ct))
+        {
+            if (response.IsSuccessStatusCode) return new RestoreResult(batch, []);
+        }
+
+        // RestoreByIds stops at the first failure (a name conflict, a missing parent), possibly
+        // after restoring some of the batch. Go one at a time so each item gets its own outcome.
+        var restored = new List<RecycleItem>();
+        var failed = new List<RestoreFailure>();
+        foreach (var item in batch)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var response = await SharePointSendAsync(
+                site, HttpMethod.Post, $"_api/{scope}/RecycleBin('{item.Id}')/restore", null, ct);
+            if (response.IsSuccessStatusCode) { restored.Add(item); continue; }
+
+            var error = await ErrorFromAsync(response, ct);
+            // Already gone from the bin means the failed batch call restored it.
+            if (await StillInBinAsync(site, scope, item.Id, ct)) failed.Add(new RestoreFailure(item, error.Message));
+            else restored.Add(item);
+        }
+        return new RestoreResult(restored, failed);
+    }
+
+    private async Task<bool> StillInBinAsync(SiteInfo site, string scope, string id, CancellationToken ct)
+    {
+        using var response = await SharePointSendAsync(site, HttpMethod.Get, $"_api/{scope}/RecycleBin('{id}')", null, ct);
+        return response.StatusCode != HttpStatusCode.NotFound;
+    }
+
+    private async Task<bool> IsSiteAdminAsync(SiteInfo site, CancellationToken ct)
+    {
+        using var response = await SharePointSendAsync(site, HttpMethod.Get, "_api/web/currentuser?$select=IsSiteAdmin", null, ct);
+        if (!response.IsSuccessStatusCode) throw await ErrorFromAsync(response, ct);
+        var user = await response.Content.ReadFromJsonAsync<SpUser>(Json, ct);
+        return user?.IsSiteAdmin ?? false;
+    }
+
+    private static RecycleItem Map(SpRecycleBinItem raw, string sitePath)
+    {
+        // DirName is server-relative without a leading slash: "sites/finance/Shared Documents/Q4".
+        var dir = "/" + (raw.DirName ?? "").Trim('/');
+        var location = sitePath.Length > 0 && dir.StartsWith(sitePath + "/", StringComparison.OrdinalIgnoreCase)
+            ? dir[sitePath.Length..]
+            : dir;
+
+        var name = string.IsNullOrEmpty(raw.LeafName) ? raw.Title ?? "(untitled)" : raw.LeafName;
+        // SP.RecycleBinItemType: 1 File, 3 ListItem, 4 List, 5 Folder, 6 FolderWithLists, 10 Web.
+        bool isFolder = raw.ItemType is 5 or 6;
+        var kind = raw.ItemType switch
+        {
+            5 or 6 => FileKind.Folder,
+            3 => FileKind.Other("ITEM"),
+            4 => FileKind.Other("LIST"),
+            10 => FileKind.Other("SITE"),
+            _ => FileKind.FromName(name),
+        };
+
+        return new RecycleItem
+        {
+            Id = raw.Id,
+            Name = name,
+            Location = location,
+            DeletedBy = People.Get(raw.DeletedByName, raw.DeletedByEmail),
+            DeletedAt = raw.DeletedDate.LocalDateTime,
+            Kind = kind,
+            IsFolder = isFolder,
+            SizeBytes = isFolder ? 0 : raw.Size,
+            Stage = raw.ItemState == 2 ? 2 : 1,
+        };
+    }
+
+    // ------------------------------------------------------------------ http
+
+    private async Task<T> GraphGetAsync<T>(string pathAndQuery, CancellationToken ct) where T : new()
+    {
+        var token = await _auth.GetTokenAsync(AuthService.GraphScopes, ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://graph.microsoft.com/v1.0/" + pathAndQuery);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var response = await _http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode) throw await ErrorFromAsync(response, ct);
+        return await response.Content.ReadFromJsonAsync<T>(Json, ct) ?? new T();
+    }
+
+    private async Task<HttpResponseMessage> SharePointSendAsync(
+        SiteInfo site, HttpMethod method, string relativeUrl, object? body, CancellationToken ct)
+    {
+        var scopes = _config.SharePointScopes.Select(s => $"https://{site.Host}/{s}").ToArray();
+        var token = await _auth.GetTokenAsync(scopes, ct);
+
+        var request = new HttpRequestMessage(method, $"{site.Url}/{relativeUrl}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Accept.ParseAdd("application/json;odata=nometadata");
+        if (body is not null)
+            request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        return await _http.SendAsync(request, ct);
+    }
+
+    private static string ODataString(string value) => "'" + value.Replace("'", "''") + "'";
+
+    /// <summary>Pulls the human-readable message out of a Graph or SharePoint error body.</summary>
+    private static async Task<ServiceException> ErrorFromAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var status = (int)response.StatusCode;
+        string? message = null;
+        try
+        {
+            var text = await response.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(text);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("odata.error", out var sp) &&
+                sp.TryGetProperty("message", out var m) && m.TryGetProperty("value", out var v))
+                message = v.GetString();
+            else if (root.TryGetProperty("error", out var g) && g.TryGetProperty("message", out var gm))
+                message = gm.ValueKind == JsonValueKind.String ? gm.GetString()
+                        : gm.TryGetProperty("value", out var gv) ? gv.GetString() : null;
+        }
+        catch (JsonException) { }
+
+        message ??= status switch
+        {
+            401 => "Your sign-in wasn't accepted. Your organization may need to approve Recyclr.",
+            403 => "You don't have permission to do that on this site.",
+            404 => "Not found.",
+            _ => $"{(int)response.StatusCode} {response.ReasonPhrase}",
+        };
+        return new ServiceException(message, status);
+    }
+
+    // ------------------------------------------------------------------ wire types
+
+    private sealed class ODataPage<T>
+    {
+        public List<T> Value { get; set; } = [];
+    }
+
+    private sealed class GraphSite
+    {
+        public string? WebUrl { get; set; }
+        public string? DisplayName { get; set; }
+    }
+
+    private sealed class SpUser
+    {
+        public bool IsSiteAdmin { get; set; }
+    }
+
+    private sealed class SpRecycleBinItem
+    {
+        public string Id { get; set; } = "";
+        public string? Title { get; set; }
+        public string? LeafName { get; set; }
+        public string? DirName { get; set; }
+        public int ItemType { get; set; }
+        public int ItemState { get; set; }
+        public long Size { get; set; }
+        public DateTimeOffset DeletedDate { get; set; }
+        public string? DeletedByName { get; set; }
+        public string? DeletedByEmail { get; set; }
+    }
+}
