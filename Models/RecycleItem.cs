@@ -65,6 +65,8 @@ public sealed class RecycleItem : ObservableObject
     public required string Name { get; init; }
     public required string Location { get; init; }
     public required Person DeletedBy { get; init; }
+    /// <summary>Empty for sample data and when SharePoint doesn't report it.</summary>
+    public string DeletedByEmail { get; init; } = "";
     public required DateTime DeletedAt { get; init; }
     public required FileKind Kind { get; init; }
     public long SizeBytes { get; init; }

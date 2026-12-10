@@ -26,6 +26,11 @@ internal static class DebugSnapshot
             await Task.Delay(500);
             Save(window, Path.Combine(dir, "1-idle.png"));
 
+            vm.PickExportPath = _ => Path.Combine(dir, "export.csv");
+            vm.ExportCommand.Execute(null);
+            await Task.Delay(700);
+            Save(window, Path.Combine(dir, "1b-exported.png"));
+
             vm.ReviewEventCommand.Execute(null);
             await Task.Delay(700);
             Save(window, Path.Combine(dir, "2-selected.png"));

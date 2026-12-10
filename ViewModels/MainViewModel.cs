@@ -51,6 +51,7 @@ public sealed class MainViewModel : ObservableObject
         KeepBothCommand = new RelayCommand(() => _ = RestoreAsync(_pendingConflicts, keepBoth: true), () => HasPendingConflicts && !IsRestoring);
         SkipConflictsCommand = new RelayCommand(SkipConflicts, () => HasPendingConflicts);
         CancelRestoreCommand = new RelayCommand(CancelRestore, () => IsRestoring && !_cancelRequested);
+        ExportCommand = new RelayCommand(() => _ = ExportAsync(), () => Phase == Phase.Ready && FilteredCount > 0 && !IsRestoring);
         RefreshCommand = new RelayCommand(() => _ = LoadAsync(), () => CurrentSite is not null && !IsRestoring && Phase != Phase.Loading);
         StatusActionCommand = new RelayCommand(StatusAction);
         SignOutCommand = new RelayCommand(() => _ = SignOutAsync(), () => IsSignedIn && !IsRestoring);
@@ -77,6 +78,7 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand KeepBothCommand { get; }
     public RelayCommand SkipConflictsCommand { get; }
     public RelayCommand CancelRestoreCommand { get; }
+    public RelayCommand ExportCommand { get; }
     public RelayCommand RefreshCommand { get; }
     public RelayCommand StatusActionCommand { get; }
     public RelayCommand SignOutCommand { get; }
@@ -581,6 +583,48 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(EmptyDetail));
         OnPropertyChanged(nameof(ResultSummary));
         OnPropertyChanged(nameof(AllMatchingSelected));
+    }
+
+    // ---------------------------------------------------------------- export
+
+    /// <summary>Set by the window: shows a save dialog for the suggested file name, returns the path or null.</summary>
+    public Func<string, string?>? PickExportPath { get; set; }
+
+    /// <summary>Exports what the filters show (not just the selection), newest first, as on screen.</summary>
+    private async Task ExportAsync()
+    {
+        if (CurrentSite is not { } site || PickExportPath is null) return;
+
+        bool filtered = FilteredCount != TotalCount;
+        var suggested = $"Recycle bin - {site.Title} - {Format.Now:yyyy-MM-dd}{(filtered ? " (filtered)" : "")}.csv";
+        suggested = string.Concat(suggested.Split(System.IO.Path.GetInvalidFileNameChars()));
+        if (PickExportPath(suggested) is not { } path) return;
+
+        var items = Items.Where(Matches).ToList();
+        try
+        {
+            await CsvExporter.WriteAsync(path, site.Url, items);
+            ShowNotice($"Exported {items.Count:N0} items", System.IO.Path.GetFileName(path), isError: false);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            // Most often the file is open in Excel.
+            ShowNotice("Couldn't export", ex.Message, isError: true);
+        }
+    }
+
+    /// <summary>Uses the toast for a one-off message, unless it is busy with a restore or a conflict question.</summary>
+    private void ShowNotice(string title, string detail, bool isError)
+    {
+        if (IsRestoring || HasPendingConflicts) return;
+        RestoreTitle = title;
+        RestoreDetail = detail;
+        RestoreProgress = 1;
+        RestoreDone = true;
+        RestoreHadErrors = isError;
+        ToastVisible = true;
+        _toastTimer.Stop();
+        if (!isError) _toastTimer.Start();
     }
 
     // ---------------------------------------------------------------- selection

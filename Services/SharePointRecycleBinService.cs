@@ -217,6 +217,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
             Name = name,
             Location = location,
             DeletedBy = People.Get(raw.DeletedByName, raw.DeletedByEmail),
+            DeletedByEmail = raw.DeletedByEmail ?? "",
             DeletedAt = raw.DeletedDate.LocalDateTime,
             Kind = kind,
             IsFolder = isFolder,

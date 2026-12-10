@@ -376,7 +376,8 @@
                                    Visibility="{Binding HasAccessNote, Converter={StaticResource BoolToVis}}"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom">
-                        <Button Style="{StaticResource Btn}" Margin="0,0,8,0">
+                        <Button Style="{StaticResource Btn}" Margin="0,0,8,0" Command="{Binding ExportCommand}"
+                                ToolTip="Save the items the current filters show as a CSV file">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE896;" FontSize="12" Margin="0,0,8,0"/>
                                 <TextBlock Text="Export"/>

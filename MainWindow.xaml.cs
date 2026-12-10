@@ -20,6 +20,7 @@ public partial class MainWindow : Window
             ? new MockRecycleBinService()
             : new SharePointRecycleBinService(config, () => new WindowInteropHelper(this).Handle);
         var vm = new MainViewModel(service, AppState.Load(config.IsDemo));
+        vm.PickExportPath = PickExportPath;
         DataContext = vm;
         // Sign-in may open the Windows account broker, which needs our window handle.
         Loaded += (_, _) => vm.Start();
@@ -43,6 +44,19 @@ public partial class MainWindow : Window
             "You can restore them later.\n\nClose anyway?",
             "Recyclr", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) e.Cancel = true;
+    }
+
+    private string? PickExportPath(string suggestedName)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = suggestedName,
+            DefaultExt = ".csv",
+            Filter = "CSV file (*.csv)|*.csv",
+            AddExtension = true,
+            OverwritePrompt = true,
+        };
+        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
     }
 
     private void Row_Click(object sender, MouseButtonEventArgs e)
