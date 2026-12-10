@@ -10,6 +10,9 @@
     <AssemblyName>Recyclr</AssemblyName>
     <!-- Shown in Settings and in diagnostics. Bump for each release. -->
     <Version>0.9.0</Version>
+    <ApplicationIcon>Assets\Recyclr.ico</ApplicationIcon>
+    <Product>Recyclr</Product>
+    <Description>Bulk restore for SharePoint Online recycle bins</Description>
   </PropertyGroup>
 
   <!-- The test project lives under tests/; keep its files out of the app. -->
@@ -22,7 +25,13 @@
 
   <ItemGroup>
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="appsettings.Local.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('appsettings.Local.json')" />
+    <!-- A developer's local connection settings never go into a published package. -->
+    <None Update="appsettings.Local.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never"
+          Condition="Exists('appsettings.Local.json')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\Recyclr.ico" />
   </ItemGroup>
 
   <ItemGroup>

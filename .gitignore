@@ -4,3 +4,4 @@ obj/
 *.user
 .claude/settings.local.json
 appsettings.Local.json
+dist/
