@@ -10,13 +10,13 @@ public static class AppInfo
     private static readonly string Informational =
         typeof(AppInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
 
-    /// <summary>"1.0.0".</summary>
+    /// <summary>"1.0.1".</summary>
     public static string Version => Informational.Split('+')[0];
 
     /// <summary>The commit it was built from, shortened, when the build knew it.</summary>
     public static string? Commit => Informational.Split('+') is [_, var sha, ..] ? sha[..Math.Min(7, sha.Length)] : null;
 
-    /// <summary>"1.0.0 (5337e2f)".</summary>
+    /// <summary>"1.0.1 (5337e2f)".</summary>
     public static string VersionText => Commit is { } c ? $"{Version} ({c})" : Version;
 
     public static string Environment =>

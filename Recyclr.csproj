@@ -9,7 +9,7 @@
     <RootNamespace>Recyclr</RootNamespace>
     <AssemblyName>Recyclr</AssemblyName>
     <!-- Shown in Settings and in diagnostics. Bump for each release. -->
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <ApplicationIcon>Assets\Recyclr.ico</ApplicationIcon>
     <Product>Recyclr</Product>
     <Description>Bulk restore for SharePoint Online recycle bins</Description>
