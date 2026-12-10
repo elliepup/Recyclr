@@ -42,6 +42,16 @@ internal static class DebugSnapshot
             vm.ClearFiltersCommand.Execute(null);
             await Task.Delay(300);
 
+            // Deletion events page, then "Review & restore" from its row (lands back on the bin).
+            vm.IsEventsPage = true;
+            await Task.Delay(400);
+            Save(window, Path.Combine(dir, "1e-events.png"));
+            vm.ReviewEventRowCommand.Execute(vm.DeletionEvents[0]);
+            await Task.Delay(700);
+            Save(window, Path.Combine(dir, "1f-event-review.png"));
+            vm.ClearFiltersCommand.Execute(null);
+            await Task.Delay(300);
+
             vm.ReviewEventCommand.Execute(null);
             await Task.Delay(700);
             Save(window, Path.Combine(dir, "2-selected.png"));

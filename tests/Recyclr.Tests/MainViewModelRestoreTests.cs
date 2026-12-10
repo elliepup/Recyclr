@@ -14,6 +14,9 @@ public sealed class MainViewModelRestoreTests : IDisposable
     private const string SiteUrl = "https://contoso.sharepoint.com/sites/test";
     private readonly string _historyRoot = Path.Combine(Path.GetTempPath(), "recyclr-tests", Guid.NewGuid().ToString("N"));
 
+    // Test items are deleted on Dec 1, 2026; pin "now" so the detector's look-back doesn't depend on the date.
+    public MainViewModelRestoreTests() => Format.Clock = () => new DateTime(2026, 12, 1, 12, 0, 0);
+
     public void Dispose()
     {
         if (Directory.Exists(_historyRoot)) Directory.Delete(_historyRoot, recursive: true);
@@ -231,6 +234,60 @@ public sealed class MainViewModelRestoreTests : IDisposable
 
         Assert.Equal("Try again", vm.StatusActionText);
         Assert.Contains("timed out", vm.StatusDetail);
+    });
+
+    /// <summary>Two bursts: Priya's 120 items at 9:00, then Jamie's 150 at 10:00, plus a few strays.</summary>
+    private static List<RecycleItem> TwoEvents()
+    {
+        var day = new DateTime(2026, 12, 1);
+        var items = new List<RecycleItem>();
+        int id = 0;
+        for (int i = 0; i < 120; i++)
+            items.Add(TestData.Item($"p{i}.docx", "/Shared Documents/HR", TestData.Priya, day.AddHours(9).AddSeconds(i), id: $"{++id}"));
+        for (int i = 0; i < 150; i++)
+            items.Add(TestData.Item($"j{i}.xlsx", "/Shared Documents/Q4 Close", TestData.Jamie, day.AddHours(10).AddSeconds(i), id: $"{++id}"));
+        for (int i = 0; i < 5; i++)
+            items.Add(TestData.Item($"s{i}.txt", at: day.AddHours(i), id: $"{++id}"));
+        return items;
+    }
+
+    [Fact]
+    public void The_events_page_lists_every_event_newest_first() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(TwoEvents()));
+
+        Assert.Equal(2, vm.EventsCount);
+        Assert.Equal(["150 items from Q4 Close", "120 items from HR"], vm.DeletionEvents.Select(r => r.Title));
+        Assert.Contains("1 more on the Deletion events page", vm.EventSummary);
+    });
+
+    [Fact]
+    public void Reviewing_an_event_shows_only_its_items_selected_on_the_bin() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(TwoEvents()));
+        vm.IsEventsPage = true;
+
+        vm.ReviewEventRowCommand.Execute(vm.DeletionEvents[1]); // Priya's, not the largest
+
+        Assert.True(vm.IsBinPage);
+        Assert.True(vm.EventOnly);
+        Assert.Equal(120, vm.FilteredCount);
+        Assert.Equal(120, vm.SelectedCount);
+        Assert.Contains("Priya Natarajan", vm.EventChipText);
+    });
+
+    [Fact]
+    public void Restoring_an_event_removes_it_from_the_page() => Ui.Run(async () =>
+    {
+        var (vm, _) = await OpenAsync(new FakeService(TwoEvents()));
+        vm.ReviewEventRowCommand.Execute(vm.DeletionEvents[0]);
+
+        vm.RestoreCommand.Execute(null);
+        await WaitForRestoreAsync(vm);
+
+        Assert.Equal(["120 items from HR"], vm.DeletionEvents.Select(r => r.Title));
+        Assert.False(vm.EventOnly);
+        Assert.Equal(125, vm.TotalCount);
     });
 
     [Fact]

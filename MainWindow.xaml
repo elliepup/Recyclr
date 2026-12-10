@@ -262,7 +262,7 @@
                                            Foreground="{StaticResource Brush.TextTertiary}"/>
                             </Grid>
                         </RadioButton>
-                        <RadioButton Style="{StaticResource Nav}" GroupName="Nav">
+                        <RadioButton Style="{StaticResource Nav}" GroupName="Nav" IsChecked="{Binding IsEventsPage}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="26"/>
@@ -274,7 +274,7 @@
                                 <Border Grid.Column="2" Background="{StaticResource Brush.WarnIconBg}" CornerRadius="8"
                                         Padding="6,1" VerticalAlignment="Center"
                                         Visibility="{Binding HasEvent, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="1" FontSize="11" FontWeight="SemiBold"
+                                    <TextBlock Text="{Binding EventsCount}" FontSize="11" FontWeight="SemiBold"
                                                Foreground="{StaticResource Brush.Warn}"/>
                                 </Border>
                             </Grid>
@@ -767,6 +767,112 @@
                         </StackPanel>
                     </ScrollViewer>
 
+                </Grid>
+
+                <!-- ======================================================= Deletion events page -->
+                <Grid Grid.Row="1" Grid.RowSpan="4" Background="{StaticResource Brush.Canvas}" Panel.ZIndex="10"
+                      Visibility="{Binding IsEventsPage, Converter={StaticResource BoolToVis}}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Grid Margin="32,14,32,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Deletion events" FontFamily="{StaticResource Font.Display}" FontSize="26"
+                                       FontWeight="SemiBold"/>
+                            <TextBlock Margin="0,4,0,0" Text="{Binding EventsNote}" TextWrapping="Wrap" MaxWidth="820"
+                                       HorizontalAlignment="Left" Foreground="{StaticResource Brush.TextTertiary}"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Style="{StaticResource Btn}" VerticalAlignment="Bottom" Content="Change thresholds"
+                                ToolTip="What counts as a deletion event is set in Settings"
+                                Command="{Binding ShowSettingsCommand}"/>
+                    </Grid>
+
+                    <Border Grid.Row="1" Margin="32,0,32,24" CornerRadius="12" BorderThickness="1" VerticalAlignment="Top"
+                            Background="{StaticResource Brush.Surface}" BorderBrush="{StaticResource Brush.Border}">
+                        <Grid>
+                            <!-- Empty -->
+                            <StackPanel Margin="24,40" HorizontalAlignment="Center">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasEvents}" Value="False">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="No mass deletions found" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                <TextBlock Margin="0,4,0,0" Foreground="{StaticResource Brush.TextTertiary}" HorizontalAlignment="Center"
+                                           Text="Nothing in this site's recycle bin matches the thresholds above."/>
+                            </StackPanel>
+
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                          Visibility="{Binding HasEvents, Converter={StaticResource BoolToVis}}">
+                                <ItemsControl ItemsSource="{Binding DeletionEvents}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{StaticResource Brush.BorderSoft}" BorderThickness="0,0,0,1" Padding="18,14">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="200"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Width="32" Height="32" CornerRadius="16" VerticalAlignment="Center"
+                                                            Background="{Binding Person.AvatarBackground}">
+                                                        <TextBlock Text="{Binding Person.Initials}" FontSize="11" FontWeight="SemiBold"
+                                                                   Foreground="{Binding Person.AvatarForeground}"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
+                                                        <TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                                                   Typography.NumeralAlignment="Tabular"/>
+                                                        <TextBlock Margin="0,2,0,0" FontSize="12" Text="{Binding DetailText}"
+                                                                   TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"
+                                                                   Foreground="{StaticResource Brush.TextTertiary}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding WhenText}" Typography.NumeralAlignment="Tabular"
+                                                                   Foreground="{StaticResource Brush.TextSecondary}"/>
+                                                        <TextBlock Margin="0,2,0,0" FontSize="12" Text="{Binding RangeText}"
+                                                                   Typography.NumeralAlignment="Tabular"
+                                                                   Foreground="{StaticResource Brush.TextTertiary}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Style="{StaticResource Btn}" Margin="0,0,8,0"
+                                                                ToolTip="Save this event's items as a CSV file"
+                                                                Command="{Binding DataContext.ExportEventCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                CommandParameter="{Binding}">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Style="{StaticResource Icon}" Text="&#xE896;" FontSize="12" Margin="0,0,8,0"/>
+                                                                <TextBlock Text="Export"/>
+                                                            </StackPanel>
+                                                        </Button>
+                                                        <Button Style="{StaticResource Btn.Primary}"
+                                                                ToolTip="Show these items in the recycle bin, selected and ready to restore"
+                                                                Command="{Binding DataContext.ReviewEventRowCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                CommandParameter="{Binding}">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="Review &amp; restore"/>
+                                                                <TextBlock Style="{StaticResource Icon}" Text="&#xE72A;" FontSize="11" Margin="8,1,0,0"/>
+                                                            </StackPanel>
+                                                        </Button>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
                 </Grid>
 
                 <!-- ======================================================= Restore history page -->

@@ -55,7 +55,10 @@ public sealed class MainViewModel : ObservableObject
         _siteSearchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         _siteSearchTimer.Tick += (_, _) => { _siteSearchTimer.Stop(); _ = SearchSitesAsync(); };
 
-        ReviewEventCommand = new RelayCommand(ReviewEvent, () => HasEvent);
+        ReviewEventCommand = new RelayCommand(() => ReviewEvent(null), () => HasEvent);
+        ReviewEventRowCommand = new RelayCommand<DeletionEventRow>(r => ReviewEvent(r?.Event), _ => !IsRestoring);
+        ExportEventCommand = new RelayCommand<DeletionEventRow>(r => _ = ExportEventAsync(r?.Event));
+        ShowSettingsCommand = new RelayCommand(() => IsSettingsPage = true);
         DismissEventCommand = new RelayCommand(() => { _eventDismissed = true; RaiseEventChanged(); });
         ClearEventFilterCommand = new RelayCommand(() => { EventOnly = false; ApplyFilter(); });
         ClearFiltersCommand = new RelayCommand(ClearFilters);
@@ -96,6 +99,9 @@ public sealed class MainViewModel : ObservableObject
     // ---------------------------------------------------------------- commands
 
     public RelayCommand ReviewEventCommand { get; }
+    public RelayCommand<DeletionEventRow> ReviewEventRowCommand { get; }
+    public RelayCommand<DeletionEventRow> ExportEventCommand { get; }
+    public RelayCommand ShowSettingsCommand { get; }
     public RelayCommand DismissEventCommand { get; }
     public RelayCommand ClearEventFilterCommand { get; }
     public RelayCommand ClearFiltersCommand { get; }
@@ -504,14 +510,23 @@ public sealed class MainViewModel : ObservableObject
         if (HasPendingConflicts) SkipConflicts();
     }
 
-    // ---------------------------------------------------------------- event card
+    // ---------------------------------------------------------------- deletion events
+
+    // Every burst the detector found (the Deletion events page), the largest of them (the banner),
+    // and the one being reviewed: its items are marked IsFromEvent and the EventOnly filter shows them.
+    private IReadOnlyList<DeletionEvent> _events = [];
+    private DeletionEvent? _event;
+    private DeletionEvent? _reviewing;
+    private bool _eventDismissed;
+
+    public ObservableCollection<DeletionEventRow> DeletionEvents { get; } = [];
 
     /// <summary>Runs the mass-deletion detector over the current items, and clears the event filter.</summary>
     private void DetectEvent()
     {
-        _event = DeletionEventDetector.Detect(_items, Format.Now, _detector);
-        foreach (var i in _items) i.IsFromEvent = false;
-        if (_event is not null) foreach (var i in _event.Items) i.IsFromEvent = true;
+        _events = DeletionEventDetector.DetectAll(_items, Format.Now, _detector);
+        _event = _events.OrderByDescending(e => e.Items.Count).FirstOrDefault();
+        MarkReviewing(_event);
         if (_eventOnly)
         {
             _eventOnly = false;
@@ -521,10 +536,16 @@ public sealed class MainViewModel : ObservableObject
         RaiseEventChanged();
     }
 
-    private DeletionEvent? _event;
-    private bool _eventDismissed;
+    private void MarkReviewing(DeletionEvent? e)
+    {
+        _reviewing = e;
+        foreach (var i in _items) i.IsFromEvent = false;
+        if (e is not null) foreach (var i in e.Items) i.IsFromEvent = true;
+    }
 
     public bool HasEvent => _event is not null;
+    public bool HasEvents => _events.Count > 0;
+    public int EventsCount => _events.Count;
     public bool ShowEventCard => _event is not null && !_eventDismissed && Phase == Phase.Ready;
     public int EventCount => _event?.Items.Count ?? 0;
 
@@ -535,31 +556,52 @@ public sealed class MainViewModel : ObservableObject
             if (_event is not { } e) return "";
             var minutes = (e.End - e.Start).TotalMinutes;
             var span = minutes < 1 ? "in under a minute" : $"in {Math.Ceiling(minutes):0} minutes";
-            return $"{e.Items.Count:N0} items were deleted from {e.FolderName} {span} by {e.Person.Name}, {When(e.Start)}.";
+            var more = _events.Count > 1 ? $" {_events.Count - 1:N0} more on the Deletion events page." : "";
+            return $"{e.Items.Count:N0} items were deleted from {e.FolderName} {span} by {e.Person.Name}, {When(e.Start)}.{more}";
         }
     }
 
-    public string EventChipText => _event is { } e ? $"Mass deletion · {e.Start:MMM d}" : "";
+    public string EventChipText => _reviewing is { } e ? $"Mass deletion · {e.Person.Name} · {e.Start:MMM d}" : "";
 
-    private static string When(DateTime t) => (Format.Now.Date - t.Date).Days switch
+    /// <summary>What the Deletion events page says counts as an event, from the detector settings.</summary>
+    public string EventsNote =>
+        $"Bursts of at least {_detector.MinItems:N0} items deleted by one person, no more than " +
+        $"{_detector.MaxGapMinutes} minute{(_detector.MaxGapMinutes == 1 ? "" : "s")} apart, in the last {_detector.LookbackDays} days. " +
+        "The recycle bin doesn't record why items were deleted, so check before restoring.";
+
+    internal static string When(DateTime t, bool capitalize = false)
     {
-        0 => $"today at {t:h:mm tt}",
-        1 => $"yesterday at {t:h:mm tt}",
-        _ => $"on {t:MMM d} at {t:h:mm tt}",
-    };
+        var text = (Format.Now.Date - t.Date).Days switch
+        {
+            0 => $"today at {t:h:mm tt}",
+            1 => $"yesterday at {t:h:mm tt}",
+            _ => $"on {t:MMM d} at {t:h:mm tt}",
+        };
+        if (!capitalize) return text;
+        if (text.StartsWith("on ")) text = text[3..];
+        return char.ToUpperInvariant(text[0]) + text[1..];
+    }
 
     private void RaiseEventChanged()
     {
+        DeletionEvents.Clear();
+        foreach (var e in _events) DeletionEvents.Add(new DeletionEventRow(e));
         OnPropertyChanged(nameof(HasEvent));
+        OnPropertyChanged(nameof(HasEvents));
+        OnPropertyChanged(nameof(EventsCount));
         OnPropertyChanged(nameof(ShowEventCard));
         OnPropertyChanged(nameof(EventCount));
         OnPropertyChanged(nameof(EventSummary));
         OnPropertyChanged(nameof(EventChipText));
+        OnPropertyChanged(nameof(EventsNote));
     }
 
-    private void ReviewEvent()
+    /// <summary>Shows one event's items in the bin, all selected, ready to restore. Null means the largest.</summary>
+    private void ReviewEvent(DeletionEvent? e)
     {
-        if (_event is null) return;
+        e ??= _event;
+        if (e is null) return;
+        MarkReviewing(e);
         _searchText = "";
         OnPropertyChanged(nameof(SearchText));
         SetStage(0);
@@ -567,8 +609,26 @@ public sealed class MainViewModel : ObservableObject
         EventOnly = true;
         _eventDismissed = true;
         RaiseEventChanged();
+        IsBinPage = true;
         ApplyFilter();
         AllMatchingSelected = true;
+    }
+
+    private async Task ExportEventAsync(DeletionEvent? e)
+    {
+        if (e is null || CurrentSite is not { } site || PickExportPath is null) return;
+        var suggested = $"Deletion event - {site.Title} - {e.Person.Name} - {e.Start:yyyy-MM-dd HHmm}.csv";
+        suggested = string.Concat(suggested.Split(System.IO.Path.GetInvalidFileNameChars()));
+        if (PickExportPath(suggested) is not { } path) return;
+        try
+        {
+            await CsvExporter.WriteAsync(path, site.Url, [.. e.Items.OrderByDescending(i => i.DeletedAt)]);
+            ShowNotice($"Exported {e.Items.Count:N0} items", System.IO.Path.GetFileName(path), isError: false);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            ShowNotice("Couldn't export", ex.Message, isError: true);
+        }
     }
 
     // ---------------------------------------------------------------- filters
@@ -712,17 +772,19 @@ public sealed class MainViewModel : ObservableObject
 
     // ---------------------------------------------------------------- pages
 
-    public enum AppPage { Bin, History, Settings }
+    public enum AppPage { Bin, Events, History, Settings }
 
     private AppPage _page = AppPage.Bin;
 
     // Two-way bound to the nav radio buttons; only "checked" switches page.
     public bool IsBinPage { get => _page == AppPage.Bin; set { if (value) ShowPage(AppPage.Bin); } }
+    public bool IsEventsPage { get => _page == AppPage.Events; set { if (value) ShowPage(AppPage.Events); } }
     public bool IsHistoryPage { get => _page == AppPage.History; set { if (value) ShowPage(AppPage.History); } }
     public bool IsSettingsPage { get => _page == AppPage.Settings; set { if (value) ShowPage(AppPage.Settings); } }
 
     public string PageTitle => _page switch
     {
+        AppPage.Events => "Deletion events",
         AppPage.History => "Restore history",
         AppPage.Settings => "Settings",
         _ => "Recycle bin",
@@ -733,6 +795,7 @@ public sealed class MainViewModel : ObservableObject
         if (_page == page) return;
         _page = page;
         OnPropertyChanged(nameof(IsBinPage));
+        OnPropertyChanged(nameof(IsEventsPage));
         OnPropertyChanged(nameof(IsHistoryPage));
         OnPropertyChanged(nameof(IsSettingsPage));
         OnPropertyChanged(nameof(PageTitle));
@@ -1155,7 +1218,11 @@ public sealed class MainViewModel : ObservableObject
     private void FinishRestore()
     {
         if (EventOnly && FilteredCount == 0) { EventOnly = false; ApplyFilter(); }
-        if (!Items.Any(i => i.IsFromEvent)) _event = null;
+        // Re-detect over what is left, keeping the filter on whatever of the reviewed event remains.
+        var reviewing = _reviewing;
+        _events = DeletionEventDetector.DetectAll(_items, Format.Now, _detector);
+        _event = _events.OrderByDescending(e => e.Items.Count).FirstOrDefault();
+        if (reviewing is not null && !_items.Any(i => i.IsFromEvent)) _reviewing = null;
         RaiseEventChanged();
         RefreshCounts();
     }
