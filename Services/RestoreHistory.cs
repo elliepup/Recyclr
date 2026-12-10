@@ -68,11 +68,16 @@ public sealed record RestoreRunItem(
 /// is the only one. Layout: history[.demo]/&lt;site key&gt;/index.jsonl (one summary per line,
 /// cheap to list) plus &lt;run id&gt;.json with the per-item outcomes.
 /// </summary>
-public sealed class RestoreHistory(bool demo)
+public sealed class RestoreHistory
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
 
-    private readonly string _root = Path.Combine(AppPaths.Data, demo ? "history.demo" : "history");
+    private readonly string _root;
+
+    public RestoreHistory(bool demo) : this(Path.Combine(AppPaths.Data, demo ? "history.demo" : "history")) { }
+
+    /// <summary>For tests: keep the history under <paramref name="root"/>.</summary>
+    internal RestoreHistory(string root) => _root = root;
 
     public async Task SaveAsync(RestoreRun run, IReadOnlyList<RestoreRunItem> items)
     {

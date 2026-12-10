@@ -1,0 +1,241 @@
+using System.IO;
+using Recyclr.Models;
+using Recyclr.Services;
+using Recyclr.ViewModels;
+
+namespace Recyclr.Tests;
+
+/// <summary>
+/// The restore flow as the user drives it: select, restore, then conflicts, failures, cancel,
+/// a stop on error, and what lands in the history. SharePoint is replaced by <see cref="FakeService"/>.
+/// </summary>
+public sealed class MainViewModelRestoreTests : IDisposable
+{
+    private const string SiteUrl = "https://contoso.sharepoint.com/sites/test";
+    private readonly string _historyRoot = Path.Combine(Path.GetTempPath(), "recyclr-tests", Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_historyRoot)) Directory.Delete(_historyRoot, recursive: true);
+    }
+
+    private async Task<(MainViewModel Vm, RestoreHistory History)> OpenAsync(FakeService service)
+    {
+        var history = new RestoreHistory(_historyRoot);
+        var vm = new MainViewModel(service, new AppState { LastSiteUrl = SiteUrl, LastSiteTitle = "Test" }, history);
+        vm.Start();
+        await vm.Initialization;
+        Assert.Equal(Phase.Ready, vm.Phase);
+        return (vm, history);
+    }
+
+    private static async Task RestoreAllAsync(MainViewModel vm)
+    {
+        vm.SelectAllCommand.Execute(null);
+        vm.RestoreCommand.Execute(null);
+        await WaitForRestoreAsync(vm);
+    }
+
+    private static Task WaitForRestoreAsync(MainViewModel vm) =>
+        Ui.WaitUntil(() => vm.RestoreDone && !vm.IsRestoring, "restore to finish");
+
+    private static async Task<IReadOnlyList<RestoreRun>> RunsAsync(RestoreHistory history, int count)
+    {
+        // The history is written just after the restore finishes.
+        await Ui.WaitUntil(() => history.Load(SiteUrl).Count >= count, $"{count} history runs");
+        return history.Load(SiteUrl);
+    }
+
+    [Fact]
+    public void Restores_everything_selected() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(250));
+        var (vm, history) = await OpenAsync(service);
+
+        await RestoreAllAsync(vm);
+
+        Assert.Equal(new[] { 100, 100, 50 }, service.Calls.Select(c => c.Count));
+        Assert.Equal(0, vm.TotalCount);
+        Assert.True(vm.RestoreSucceeded);
+        var run = (await RunsAsync(history, 1)).Single();
+        Assert.Equal((250, 250, "Pat Admin"), (run.Requested, run.Restored, run.RestoredBy));
+    });
+
+    [Fact]
+    public void Folders_are_restored_before_files_shallowest_first() => Ui.Run(async () =>
+    {
+        var service = new FakeService(
+        [
+            TestData.Item("a.txt", "/Shared Documents/Q4/Deep", id: "file"),
+            TestData.Item("Deep", "/Shared Documents/Q4", folder: true, id: "deep"),
+            TestData.Item("Q4", "/Shared Documents", folder: true, id: "q4"),
+        ]);
+        var (vm, _) = await OpenAsync(service);
+
+        await RestoreAllAsync(vm);
+
+        Assert.Equal(new[] { "q4", "deep", "file" }, service.Calls.Single().Ids);
+    });
+
+    [Fact]
+    public void Name_conflicts_wait_for_a_choice_and_keep_both_restores_them() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(3)) { Conflicts = { "2" } };
+        var (vm, history) = await OpenAsync(service);
+
+        await RestoreAllAsync(vm);
+
+        Assert.True(vm.HasPendingConflicts);
+        var left = Assert.Single(vm.Items);
+        Assert.Equal("2", left.Id);
+        Assert.False(left.IsSelected); // conflicts wait for the toast's answer, not a re-restore
+        Assert.Contains("same name", vm.RestoreDetail);
+
+        vm.KeepBothCommand.Execute(null);
+        await WaitForRestoreAsync(vm);
+
+        Assert.Equal((1, true), (service.Calls[^1].Count, service.Calls[^1].KeepBoth));
+        Assert.Empty(vm.Items);
+        Assert.False(vm.HasPendingConflicts);
+        var runs = await RunsAsync(history, 2);
+        Assert.Equal((1, true), (runs[0].Restored, runs[0].KeepBoth));
+        Assert.Equal((3, 2, 1), (runs[1].Requested, runs[1].Restored, runs[1].Conflicts));
+    });
+
+    [Fact]
+    public void Skip_leaves_conflicts_in_the_bin_unselected() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(3)) { Conflicts = { "2" } };
+        var (vm, _) = await OpenAsync(service);
+        await RestoreAllAsync(vm);
+
+        vm.SkipConflictsCommand.Execute(null);
+
+        Assert.False(vm.HasPendingConflicts);
+        Assert.False(vm.ToastVisible);
+        Assert.Equal(0, vm.SelectedCount);
+        Assert.Single(service.Calls);
+    });
+
+    [Fact]
+    public void Other_failures_stay_selected_for_a_retry() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(3)) { Failures = { ["2"] = "Access denied." } };
+        var (vm, history) = await OpenAsync(service);
+
+        await RestoreAllAsync(vm);
+
+        Assert.False(vm.HasPendingConflicts);
+        Assert.True(vm.RestoreHadErrors);
+        Assert.True(Assert.Single(vm.Items).IsSelected);
+        Assert.Contains("Access denied.", vm.RestoreDetail);
+        Assert.Equal(1, (await RunsAsync(history, 1))[0].Failed);
+    });
+
+    [Fact]
+    public void Cancel_stops_after_the_current_batch() => Ui.Run(async () =>
+    {
+        var gate = new TaskCompletionSource();
+        var service = new FakeService(TestData.Items(250)) { BeforeEachCall = () => gate.Task };
+        var (vm, history) = await OpenAsync(service);
+
+        vm.SelectAllCommand.Execute(null);
+        vm.RestoreCommand.Execute(null);
+        await Ui.WaitUntil(() => service.Calls.Count == 1, "first batch to start");
+        vm.CancelRestoreCommand.Execute(null);
+        Assert.True(vm.IsCancelling);
+        gate.SetResult();
+        await WaitForRestoreAsync(vm);
+
+        Assert.Single(service.Calls);          // the running batch finished, no new one started
+        Assert.Equal(150, vm.TotalCount);
+        Assert.Equal(150, vm.SelectedCount);   // carrying on is one click
+        Assert.StartsWith("Cancelled", vm.RestoreTitle);
+        var run = (await RunsAsync(history, 1)).Single();
+        Assert.Equal((true, 100, 150), (run.Cancelled, run.Restored, run.NotRestored));
+    });
+
+    [Fact]
+    public void An_error_stops_the_run_and_keeps_the_rest_selected() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(250)) { ThrowOnCall = 2 };
+        var (vm, history) = await OpenAsync(service);
+
+        await RestoreAllAsync(vm);
+
+        Assert.Equal(150, vm.TotalCount);
+        Assert.Equal(150, vm.SelectedCount);
+        Assert.Contains("Stopped: Network is down.", vm.RestoreDetail);
+        Assert.False(vm.HasPendingConflicts);
+        var run = (await RunsAsync(history, 1)).Single();
+        Assert.Equal(("Network is down.", 100, 150), (run.StoppedBecause, run.Restored, run.NotRestored));
+    });
+
+    [Fact]
+    public void The_person_filter_limits_what_gets_restored() => Ui.Run(async () =>
+    {
+        var items = TestData.Items(4);
+        var service = new FakeService(
+        [
+            .. items.Take(3),
+            TestData.Item("theirs.txt", by: TestData.Priya, id: "p"),
+        ]);
+        var (vm, _) = await OpenAsync(service);
+
+        vm.OpenPersonPickerCommand.Execute(null);
+        var priya = vm.PersonResults.Single(p => p.Person == TestData.Priya);
+        Assert.Equal(1, priya.Count);
+        vm.PickPersonCommand.Execute(priya);
+        Assert.Equal(1, vm.FilteredCount);
+
+        await RestoreAllAsync(vm);
+
+        Assert.Equal(new[] { "p" }, service.Calls.Single().Ids);
+    });
+}
+
+/// <summary>A recycle bin in memory. Restores succeed unless told otherwise.</summary>
+internal sealed class FakeService(List<RecycleItem> bin) : IRecycleBinService
+{
+    public sealed record Call(int Count, bool KeepBoth, string[] Ids);
+
+    public List<Call> Calls { get; } = [];
+    /// <summary>Ids that hit a name conflict unless restored with keep both.</summary>
+    public HashSet<string> Conflicts { get; } = [];
+    public Dictionary<string, string> Failures { get; } = [];
+    /// <summary>1-based call number that throws, as a dropped connection would.</summary>
+    public int? ThrowOnCall { get; init; }
+    public Func<Task>? BeforeEachCall { get; init; }
+
+    public bool IsDemo => false;
+
+    public Task<AccountInfo?> SignInAsync(bool interactive, CancellationToken ct) =>
+        Task.FromResult<AccountInfo?>(new AccountInfo("Pat Admin", "pat@contoso.com"));
+
+    public Task SignOutAsync() => Task.CompletedTask;
+
+    public Task<IReadOnlyList<SiteInfo>> FindSitesAsync(string query, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<SiteInfo>>([]);
+
+    public Task<SiteInfo> ResolveSiteAsync(string url, CancellationToken ct) => Task.FromResult(new SiteInfo(url, "Test"));
+
+    public Task<RecycleBinSnapshot> LoadAsync(SiteInfo site, IProgress<int>? progress, CancellationToken ct) =>
+        Task.FromResult(new RecycleBinSnapshot(bin.ToList(), IsSiteAdmin: true));
+
+    public async Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, bool keepBoth, CancellationToken ct)
+    {
+        Calls.Add(new Call(batch.Count, keepBoth, batch.Select(i => i.Id).ToArray()));
+        if (BeforeEachCall is not null) await BeforeEachCall();
+        else await Task.Yield();
+        if (Calls.Count == ThrowOnCall) throw new ServiceException("Network is down.");
+
+        var failed = new List<RestoreFailure>();
+        foreach (var i in batch)
+        {
+            if (!keepBoth && Conflicts.Contains(i.Id)) failed.Add(new RestoreFailure(i, $"{i.Name} already exists.", IsNameConflict: true));
+            else if (Failures.TryGetValue(i.Id, out var message)) failed.Add(new RestoreFailure(i, message));
+        }
+        var failedItems = failed.Select(f => f.Item).ToHashSet();
+        return new RestoreResult(batch.Where(i => !failedItems.Contains(i)).ToList(), failed);
+    }
+}

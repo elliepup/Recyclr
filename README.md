@@ -26,7 +26,20 @@ To run against a real tenant:
 
    `Tenant` defaults to `organizations` (any work account).
 
-Local state (last site, token cache) lives in `%LOCALAPPDATA%\Recyclr`.
+Local state (last site, token cache, restore history) lives in `%LOCALAPPDATA%\Recyclr`.
+
+## Tests
+
+```
+dotnet test tests/Recyclr.Tests
+```
+
+Covers the mass-deletion detector, mapping SharePoint items, paging, the restore fallback and
+conflict detection (against a fake HTTP handler), CSV export, restore history, and the restore
+flow in the view model (conflicts, keep both, cancel, stop on error). Nothing talks to a tenant.
+
+`tools/Seed-RecycleBin.ps1` (on the `seed-script` branch) fills a test site's bin with 12,000+
+items for testing at scale.
 
 ## What sees what
 
@@ -35,12 +48,17 @@ Local state (last site, token cache) lives in `%LOCALAPPDATA%\Recyclr`.
 | Site collection admin | `_api/site` | Both stages, every subsite |
 | Anyone else | `_api/web` | First stage of the site they opened, as their permissions allow |
 
+## Verified against a live tenant
+
+- Sign-in, loading a site's bin and restoring, as a site collection admin with `AllSites.Write`.
+- Name conflicts: `RestoreByIds` fails with "already exists"; with `bRenameExistingItems: true` it restores
+  the item under its own name and renames the one already there to `Name (1).ext`.
+
 ## Not yet verified against a live tenant
 
-- `GetRecycleBinItems` called over REST with an `@p` alias for `pagingInfo`, and an empty string on the first page.
-  The paging format (`id=…&title=…`) comes from PnP PowerShell, which calls the same method over CSOM.
-- Whether `AllSites.Write` is enough to restore, or `AllSites.Manage` is needed.
-- The `RestoreByIds` failure behaviour. On failure the app retries one item at a time and checks whether each one is still in the bin.
+- Paging past 5,000 items: `GetRecycleBinItems` over REST with an `@p` alias for `pagingInfo`, empty on the
+  first page, then `id=…&title=…` (the format PnP PowerShell uses over CSOM).
+- Restoring as an ordinary site member (IT, the main users, are always admins).
 
 ## Layout
 

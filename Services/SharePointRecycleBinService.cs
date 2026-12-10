@@ -24,7 +24,8 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
     };
 
     private readonly AppConfig _config;
-    private readonly AuthService _auth;
+    private readonly AuthService? _auth;
+    private readonly Func<string[], CancellationToken, Task<string>> _getToken;
     private readonly HttpClient _http;
 
     // Site collection admins use the site collection bin (both stages, every subsite);
@@ -32,13 +33,28 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
     private readonly Dictionary<string, string> _scopeBySite = new(StringComparer.OrdinalIgnoreCase);
 
     public SharePointRecycleBinService(AppConfig config, Func<IntPtr> owner)
+        : this(config, new AuthService(config, owner))
+    {
+    }
+
+    private SharePointRecycleBinService(AppConfig config, AuthService auth)
+        : this(config, auth.GetTokenAsync, new HttpClientHandler())
+    {
+        _auth = auth;
+    }
+
+    /// <summary>For tests: tokens from <paramref name="getToken"/>, HTTP through <paramref name="handler"/>.</summary>
+    internal SharePointRecycleBinService(
+        AppConfig config, Func<string[], CancellationToken, Task<string>> getToken, HttpMessageHandler handler)
     {
         _config = config;
-        _auth = new AuthService(config, owner);
-        _http = new HttpClient(new ThrottlingHandler(new HttpClientHandler())) { Timeout = TimeSpan.FromSeconds(100) };
+        _getToken = getToken;
+        _http = new HttpClient(new ThrottlingHandler(handler)) { Timeout = TimeSpan.FromSeconds(100) };
         // Decorated traffic is throttled less aggressively by SharePoint Online.
         _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "NONISV|Recyclr|Recyclr/0.1");
     }
+
+    private AuthService Auth => _auth ?? throw new InvalidOperationException("Sign-in isn't available in this configuration.");
 
     public bool IsDemo => false;
 
@@ -46,13 +62,13 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
 
     public async Task<AccountInfo?> SignInAsync(bool interactive, CancellationToken ct)
     {
-        var result = await _auth.AcquireAsync(AuthService.GraphScopes, interactive, ct, selectAccount: interactive);
+        var result = await Auth.AcquireAsync(AuthService.GraphScopes, interactive, ct, selectAccount: interactive);
         if (result is null) return null;
         var name = result.ClaimsPrincipal?.FindFirst("name")?.Value;
         return new AccountInfo(string.IsNullOrWhiteSpace(name) ? result.Account.Username : name, result.Account.Username);
     }
 
-    public Task SignOutAsync() => _auth.SignOutAsync();
+    public Task SignOutAsync() => Auth.SignOutAsync();
 
     // ------------------------------------------------------------------ sites
 
@@ -100,11 +116,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
 
         while (true)
         {
-            // orderBy=0 (default), itemState=0 (both stages). pagingInfo is built from the
-            // previous page's last item, the same format PnP PowerShell uses.
-            var url = $"_api/{scope}/GetRecycleBinItems(rowLimit={PageSize},isAscending=false,orderBy=0,itemState=0,pagingInfo=@p)" +
-                      $"?@p={Uri.EscapeDataString(ODataString(pagingInfo))}";
-            using var response = await SharePointSendAsync(site, HttpMethod.Get, url, null, ct);
+            using var response = await SharePointSendAsync(site, HttpMethod.Get, PageUrl(scope, pagingInfo), null, ct);
             if (!response.IsSuccessStatusCode) throw await ErrorFromAsync(response, ct);
             var page = await response.Content.ReadFromJsonAsync<ODataPage<SpRecycleBinItem>>(Json, ct)
                        ?? new ODataPage<SpRecycleBinItem>();
@@ -120,13 +132,21 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
 
             // A short page is the last one; a page of only repeats means paging isn't advancing.
             if (page.Value.Count < PageSize || added == 0) break;
-            var last = page.Value[^1];
-            pagingInfo = $"id={last.Id}&title={WebUtility.UrlEncode(last.Title ?? last.LeafName ?? "")}";
+            pagingInfo = NextPagingInfo(page.Value[^1]);
         }
 
         items.Sort((a, b) => b.DeletedAt.CompareTo(a.DeletedAt));
         return new RecycleBinSnapshot(items, isAdmin);
     }
+
+    // orderBy=0 (default), itemState=0 (both stages). pagingInfo is built from the previous
+    // page's last item, the same format PnP PowerShell uses; empty for the first page.
+    internal static string PageUrl(string scope, string pagingInfo) =>
+        $"_api/{scope}/GetRecycleBinItems(rowLimit={PageSize},isAscending=false,orderBy=0,itemState=0,pagingInfo=@p)" +
+        $"?@p={Uri.EscapeDataString(ODataString(pagingInfo))}";
+
+    internal static string NextPagingInfo(SpRecycleBinItem last) =>
+        $"id={last.Id}&title={WebUtility.UrlEncode(last.Title ?? last.LeafName ?? "")}";
 
     public async Task<RestoreResult> RestoreAsync(SiteInfo site, IReadOnlyList<RecycleItem> batch, bool keepBoth, CancellationToken ct)
     {
@@ -173,7 +193,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
     /// SharePoint reports "already exists" as a generic SPException, so the message is the
     /// reliable signal. 0x81020067 (-2130575257) is the file-exists code where one is given.
     /// </summary>
-    private static bool IsNameConflict(ServiceException error) =>
+    internal static bool IsNameConflict(ServiceException error) =>
         error.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
         error.Code?.StartsWith("-2130575257", StringComparison.Ordinal) == true;
 
@@ -191,7 +211,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
         return user?.IsSiteAdmin ?? false;
     }
 
-    private static RecycleItem Map(SpRecycleBinItem raw, string sitePath)
+    internal static RecycleItem Map(SpRecycleBinItem raw, string sitePath)
     {
         // DirName is server-relative without a leading slash: "sites/finance/Shared Documents/Q4".
         var dir = "/" + (raw.DirName ?? "").Trim('/');
@@ -230,7 +250,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
 
     private async Task<T> GraphGetAsync<T>(string pathAndQuery, CancellationToken ct) where T : new()
     {
-        var token = await _auth.GetTokenAsync(AuthService.GraphScopes, ct);
+        var token = await _getToken(AuthService.GraphScopes, ct);
         using var request = new HttpRequestMessage(HttpMethod.Get, "https://graph.microsoft.com/v1.0/" + pathAndQuery);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var response = await _http.SendAsync(request, ct);
@@ -242,7 +262,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
         SiteInfo site, HttpMethod method, string relativeUrl, object? body, CancellationToken ct)
     {
         var scopes = _config.SharePointScopes.Select(s => $"https://{site.Host}/{s}").ToArray();
-        var token = await _auth.GetTokenAsync(scopes, ct);
+        var token = await _getToken(scopes, ct);
 
         var request = new HttpRequestMessage(method, $"{site.Url}/{relativeUrl}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -255,7 +275,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
     private static string ODataString(string value) => "'" + value.Replace("'", "''") + "'";
 
     /// <summary>Pulls the human-readable message out of a Graph or SharePoint error body.</summary>
-    private static async Task<ServiceException> ErrorFromAsync(HttpResponseMessage response, CancellationToken ct)
+    internal static async Task<ServiceException> ErrorFromAsync(HttpResponseMessage response, CancellationToken ct)
     {
         var status = (int)response.StatusCode;
         string? message = null, code = null;
@@ -308,7 +328,7 @@ public sealed class SharePointRecycleBinService : IRecycleBinService
         public bool IsSiteAdmin { get; set; }
     }
 
-    private sealed class SpRecycleBinItem
+    internal sealed class SpRecycleBinItem
     {
         public string Id { get; set; } = "";
         public string? Title { get; set; }

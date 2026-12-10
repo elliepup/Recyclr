@@ -34,11 +34,11 @@ public sealed class MainViewModel : ObservableObject
     private int _selectedCount;
     private long _selectedBytes;
 
-    public MainViewModel(IRecycleBinService service, AppState state)
+    public MainViewModel(IRecycleBinService service, AppState state, RestoreHistory? history = null)
     {
         _service = service;
         _state = state;
-        _history = new RestoreHistory(service.IsDemo);
+        _history = history ?? new RestoreHistory(service.IsDemo);
 
         _items = [];
         _view = CreateView(_items);
