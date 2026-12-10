@@ -97,15 +97,16 @@ public class PagingTests
     [Fact]
     public void First_page_passes_an_empty_paging_string()
     {
-        var url = SharePointRecycleBinService.PageUrl("site", "");
+        var url = SharePointRecycleBinService.PageUrl("site", "", 1);
         Assert.StartsWith("_api/site/GetRecycleBinItems(rowLimit=5000,", url);
+        Assert.Contains("itemState=1,", url);
         Assert.EndsWith("pagingInfo=@p)?@p=%27%27", url);
     }
 
     [Fact]
     public void Paging_string_quotes_are_doubled_and_escaped()
     {
-        Assert.EndsWith("?@p=%27it%27%27s%27", SharePointRecycleBinService.PageUrl("web", "it's"));
+        Assert.EndsWith("?@p=%27it%27%27s%27", SharePointRecycleBinService.PageUrl("web", "it's", 1));
     }
 
     [Fact]
@@ -148,7 +149,7 @@ public class SharePointRecycleBinServiceTests
     public async Task Loads_every_page_until_a_short_one()
     {
         var handler = new FakeHandler(r =>
-            r.Url.Contains("currentuser") ? CurrentUser(true)
+            r.Url.Contains("itemState=2") ? FakeHandler.Json(Page([]))
             : r.Url.Contains("@p=''") ? FakeHandler.Json(Page(Enumerable.Range(1, 5000)))
             : FakeHandler.Json(Page(Enumerable.Range(5001, 3))));
         var progress = new List<int>();
@@ -157,8 +158,8 @@ public class SharePointRecycleBinServiceTests
 
         Assert.Equal(5003, snapshot.Items.Count);
         Assert.True(snapshot.IsSiteAdmin);
-        Assert.Equal([5000, 5003], progress);
-        var pages = handler.Requests.Where(r => r.Url.Contains("GetRecycleBinItems")).ToList();
+        Assert.Equal([5000, 5003, 5003], progress);
+        var pages = handler.Requests.Where(r => r.Url.Contains("itemState=1")).ToList();
         Assert.Equal(2, pages.Count);
         Assert.All(pages, p => Assert.Contains("/_api/site/", p.Url));
         Assert.Contains("@p='id=id-5000&title=File+5000.txt'", pages[1].Url);
@@ -169,12 +170,26 @@ public class SharePointRecycleBinServiceTests
     {
         // If paging doesn't advance, SharePoint returns the first page again; don't loop forever.
         var handler = new FakeHandler(r =>
-            r.Url.Contains("currentuser") ? CurrentUser(true) : FakeHandler.Json(Page(Enumerable.Range(1, 5000))));
+            r.Url.Contains("itemState=2") ? FakeHandler.Json(Page([])) : FakeHandler.Json(Page(Enumerable.Range(1, 5000))));
 
         var snapshot = await Service(handler).LoadAsync(Site, null, CancellationToken.None);
 
         Assert.Equal(5000, snapshot.Items.Count);
-        Assert.Equal(2, handler.Requests.Count(r => r.Url.Contains("GetRecycleBinItems")));
+        Assert.Equal(2, handler.Requests.Count(r => r.Url.Contains("itemState=1")));
+    }
+
+    [Fact]
+    public async Task Admins_get_each_stage_asked_for_separately()
+    {
+        // Asking for both stages at once left second-stage items out on a live tenant.
+        var handler = new FakeHandler(r =>
+            r.Url.Contains("itemState=2") ? FakeHandler.Json(Page([7, 8])) : FakeHandler.Json(Page([1, 2, 3])));
+
+        var snapshot = await Service(handler).LoadAsync(Site, null, CancellationToken.None);
+
+        Assert.Equal(5, snapshot.Items.Count);
+        Assert.Equal(["id-7", "id-8"], snapshot.Items.Where(i => i.Stage == 2).Select(i => i.Id).Order());
+        Assert.DoesNotContain(handler.Requests, r => r.Url.Contains("itemState=0"));
     }
 
     [Fact]
@@ -189,6 +204,7 @@ public class SharePointRecycleBinServiceTests
         Assert.False(snapshot.IsSiteAdmin);
         Assert.Single(snapshot.Items);
         Assert.Contains("/_api/web/GetRecycleBinItems", handler.Requests.Last().Url);
+        Assert.DoesNotContain(handler.Requests, r => r.Url.Contains("/_api/web/") && r.Url.Contains("itemState=2"));
     }
 
     [Fact]
