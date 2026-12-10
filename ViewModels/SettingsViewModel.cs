@@ -8,9 +8,9 @@ using Recyclr.Services;
 namespace Recyclr.ViewModels;
 
 /// <summary>
-/// The Settings page. Fields are text as typed; blank means "use the default". Connection
-/// changes take effect on the next start (the sign-in client is built at startup); detector
-/// changes apply as soon as they are saved.
+/// The Settings page, and the first-run setup screen, which shares its connection fields.
+/// Fields are text as typed; blank means "use the default". Saving a connection change
+/// reconnects in place; detector changes apply as soon as they are saved.
 /// </summary>
 public sealed partial class SettingsViewModel : ObservableObject
 {
@@ -23,7 +23,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     /// <param name="settings">Where changes are saved.</param>
     /// <param name="defaults">The appsettings files alone: what blank fields fall back to.</param>
-    /// <param name="running">What this run of the app started with, to tell when a restart is needed.</param>
+    /// <param name="running">What the app is connected with now, to tell when a reconnect is needed.</param>
     public SettingsViewModel(UserSettings settings, AppConfig defaults, AppConfig running)
     {
         _settings = settings;
@@ -31,25 +31,60 @@ public sealed partial class SettingsViewModel : ObservableObject
         _running = running;
         SaveCommand = new RelayCommand(Save, () => CanSave);
         ResetDetectorCommand = new RelayCommand(ResetDetector);
-        RestartCommand = new RelayCommand(() => RequestRestart?.Invoke(), () => NeedsRestart && CanRestart());
+        ReconnectCommand = new RelayCommand(() => RequestReconnect?.Invoke(), () => NeedsReconnect && CanReconnect());
+        ConnectCommand = new RelayCommand(Connect, () => CanConnect);
+        UseSampleDataCommand = new RelayCommand(() => RequestSampleData?.Invoke());
+        OpenSetupCommand = new RelayCommand(() => RequestSetup?.Invoke(), () => CanReconnect());
         OpenDataFolderCommand = new RelayCommand(() => OpenFolder?.Invoke(AppPaths.Data));
+        CopyCommand = new RelayCommand<string>(text => CopyText?.Invoke(text));
+        OpenUrlCommand = new RelayCommand<string>(url => OpenUrl?.Invoke(url));
         LoadFields();
     }
 
     /// <summary>Raised after a save, with the detector thresholds now in force.</summary>
     public event Action<DetectorOptions>? DetectorChanged;
 
-    /// <summary>Set by the window: restarts the app.</summary>
-    public Action? RequestRestart { get; set; }
-    /// <summary>Set by the main view model: no restart in the middle of a restore.</summary>
-    public Func<bool> CanRestart { get; set; } = () => true;
-    /// <summary>Set by the window: opens a folder in Explorer.</summary>
+    // Set by the window.
+    /// <summary>Rebuilds the connection from the saved settings.</summary>
+    public Action? RequestReconnect { get; set; }
+    /// <summary>Switches to sample data for this session.</summary>
+    public Action? RequestSampleData { get; set; }
+    /// <summary>Goes back to the setup screen.</summary>
+    public Action? RequestSetup { get; set; }
     public Action<string>? OpenFolder { get; set; }
+    public Action<string>? OpenUrl { get; set; }
+    public Action<string>? CopyText { get; set; }
+
+    /// <summary>Set by the main view model: no reconnecting in the middle of a restore.</summary>
+    public Func<bool> CanReconnect { get; set; } = () => true;
 
     public RelayCommand SaveCommand { get; }
     public RelayCommand ResetDetectorCommand { get; }
-    public RelayCommand RestartCommand { get; }
+    public RelayCommand ReconnectCommand { get; }
+    public RelayCommand ConnectCommand { get; }
+    public RelayCommand UseSampleDataCommand { get; }
+    public RelayCommand OpenSetupCommand { get; }
     public RelayCommand OpenDataFolderCommand { get; }
+    public RelayCommand<string> CopyCommand { get; }
+    public RelayCommand<string> OpenUrlCommand { get; }
+
+    // ---------------------------------------------------------------- setup screen
+
+    public const string RegistrationsUrl = "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade";
+    public const string LocalhostRedirectUri = "http://localhost";
+
+    /// <summary>The broker redirect URI for the client ID as typed (a placeholder until it is valid).</summary>
+    public string BrokerRedirectUri =>
+        $"ms-appx-web://microsoft.aad.brokerplugin/{(Guid.TryParse(Blank(_clientId) ?? _defaults.ClientId, out var id) ? id.ToString() : "<client-id>")}";
+
+    /// <summary>The setup screen needs a client ID; Settings can leave it to the defaults.</summary>
+    public bool CanConnect => (Blank(_clientId) ?? Blank(_defaults.ClientId)) is not null && !HasErrors;
+
+    private void Connect()
+    {
+        if (!CanConnect || !TrySave()) return;
+        RequestReconnect?.Invoke();
+    }
 
     public DetectorOptions Detector => _settings.Detector;
     public string DataFolder => AppPaths.Data;
@@ -58,9 +93,11 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public string ModeText => _running.IsDemo
         ? string.IsNullOrWhiteSpace(_running.ClientId)
-            ? "Running on sample data. Enter a client ID and restart to connect to Microsoft 365."
+            ? "Running on sample data. Enter a client ID and save to connect to Microsoft 365."
             : "Running on sample data because RECYCLR_DEMO=1 is set."
         : $"Connected with client ID {_running.ClientId}, tenant {_running.Tenant}, {_running.SharePointScopes.FirstOrDefault()}.";
+
+    public bool IsSampleData => _running.IsDemo;
 
     // ---------------------------------------------------------------- fields
 
@@ -165,8 +202,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public bool CanSave => HasChanges && !HasErrors;
 
-    /// <summary>The saved connection differs from the one this run started with.</summary>
-    public bool NeedsRestart
+    /// <summary>The saved connection differs from the one the app is connected with.</summary>
+    public bool NeedsReconnect
     {
         get
         {
@@ -187,7 +224,19 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void Save()
     {
-        if (!CanSave) return;
+        if (!CanSave || !TrySave()) return;
+        if (!NeedsReconnect) Message = "Saved.";
+        else if (CanReconnect())
+        {
+            Message = "Saved. Reconnecting…";
+            RequestReconnect?.Invoke();
+        }
+        else Message = "Saved. Reconnect when the restore finishes to use the new connection settings.";
+    }
+
+    /// <summary>Writes the fields to the settings file. False, with a message, if that fails.</summary>
+    private bool TrySave()
+    {
         var before = (_settings.ClientId, _settings.Tenant, _settings.SharePointScope, _settings.MinItems, _settings.MaxGapMinutes, _settings.LookbackDays);
         _settings.ClientId = Blank(_clientId);
         _settings.Tenant = Blank(_tenant);
@@ -205,13 +254,13 @@ public sealed partial class SettingsViewModel : ObservableObject
             MessageIsError = true;
             Message = $"Couldn't save: {ex.Message}";
             Changed();
-            return;
+            return false;
         }
 
         DetectorChanged?.Invoke(_settings.Detector);
         MessageIsError = false;
-        Message = NeedsRestart ? "Saved. Restart Recyclr to use the new connection settings." : "Saved.";
         Changed();
+        return true;
     }
 
     private void ResetDetector()
@@ -230,7 +279,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void Changed()
     {
         foreach (var name in new[] { nameof(ClientIdError), nameof(TenantError), nameof(MinItemsError), nameof(MaxGapError),
-                                     nameof(LookbackError), nameof(HasErrors), nameof(HasChanges), nameof(CanSave), nameof(NeedsRestart) })
+                                     nameof(LookbackError), nameof(HasErrors), nameof(HasChanges), nameof(CanSave), nameof(NeedsReconnect),
+                                     nameof(CanConnect), nameof(BrokerRedirectUri) })
             OnPropertyChanged(name);
         CommandManager.InvalidateRequerySuggested();
     }

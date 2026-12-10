@@ -138,31 +138,85 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Fact]
-    public void Connection_changes_need_a_restart_and_detector_changes_dont()
+    public void Saving_a_connection_change_reconnects_and_a_detector_change_doesnt()
     {
         var vm = Vm();
+        int reconnects = 0;
+        vm.RequestReconnect = () => reconnects++;
+
         vm.MinItems = "50";
         vm.SaveCommand.Execute(null);
-        Assert.False(vm.NeedsRestart);
+        Assert.Equal(0, reconnects);
 
         vm.ClientId = Guid2;
         vm.SaveCommand.Execute(null);
-        Assert.True(vm.NeedsRestart);
-        Assert.Contains("Restart", vm.Message);
-
-        // Back to what the app is running with: no restart needed.
-        vm.ClientId = "";
-        vm.SaveCommand.Execute(null);
-        Assert.False(vm.NeedsRestart);
+        Assert.Equal(1, reconnects);
+        Assert.Equal("Saved. Reconnecting…", vm.Message);
     }
 
     [Fact]
-    public void Entering_a_client_id_on_sample_data_asks_for_a_restart()
+    public void A_connection_change_waits_while_a_restore_runs()
+    {
+        var vm = Vm();
+        int reconnects = 0;
+        vm.RequestReconnect = () => reconnects++;
+        vm.CanReconnect = () => false;
+
+        vm.ClientId = Guid2;
+        vm.SaveCommand.Execute(null);
+
+        Assert.Equal(0, reconnects);
+        Assert.True(vm.NeedsReconnect);
+        Assert.False(vm.ReconnectCommand.CanExecute(null));
+        Assert.Contains("when the restore finishes", vm.Message);
+    }
+
+    // ------------------------------------------------------------------ setup screen
+
+    [Fact]
+    public void Connect_needs_a_valid_client_id()
     {
         var vm = Vm(defaults: Files(clientId: ""));
-        vm.ClientId = Guid1;
-        vm.SaveCommand.Execute(null);
-        Assert.True(vm.NeedsRestart);
+        Assert.False(vm.ConnectCommand.CanExecute(null));
+
+        vm.ClientId = "nope";
+        Assert.False(vm.ConnectCommand.CanExecute(null));
+
+        vm.ClientId = Guid2;
+        Assert.True(vm.ConnectCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void Connect_accepts_a_client_id_from_the_config_files()
+    {
+        var vm = Vm(defaults: Files(clientId: Guid1));
+        Assert.True(vm.ConnectCommand.CanExecute(null));
+        Assert.EndsWith(Guid1, vm.BrokerRedirectUri);
+    }
+
+    [Fact]
+    public void Connect_saves_then_reconnects()
+    {
+        var vm = Vm(defaults: Files(clientId: ""));
+        bool reconnected = false;
+        vm.RequestReconnect = () => reconnected = UserSettings.Load(SettingsPath).ClientId == Guid2;
+
+        vm.ClientId = Guid2;
+        vm.Tenant = "contoso.onmicrosoft.com";
+        vm.ConnectCommand.Execute(null);
+
+        Assert.True(reconnected); // the settings were on disk before the reconnect
+        Assert.Equal("contoso.onmicrosoft.com", UserSettings.Load(SettingsPath).Tenant);
+    }
+
+    [Fact]
+    public void The_broker_redirect_uri_fills_in_the_client_id()
+    {
+        var vm = Vm(defaults: Files(clientId: ""));
+        Assert.Equal("ms-appx-web://microsoft.aad.brokerplugin/<client-id>", vm.BrokerRedirectUri);
+
+        vm.ClientId = Guid2.ToUpperInvariant();
+        Assert.Equal($"ms-appx-web://microsoft.aad.brokerplugin/{Guid2}", vm.BrokerRedirectUri);
     }
 
     [Fact]

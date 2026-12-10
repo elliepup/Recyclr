@@ -345,11 +345,25 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <!-- Caption: breadcrumb + window controls -->
-                <TextBlock Margin="32,6,0,0" VerticalAlignment="Center" FontSize="12"
-                           Foreground="{StaticResource Brush.TextTertiary}">
-                    <Run Text="{Binding SiteTitle, Mode=OneWay}"/><Run Text="   /   " Foreground="{StaticResource Brush.BorderStrong}"/><Run Text="{Binding PageTitle, Mode=OneWay}" Foreground="{StaticResource Brush.TextSecondary}"/>
-                </TextBlock>
+                <!-- Caption: breadcrumb (+ sample-data banner) + window controls -->
+                <StackPanel Orientation="Horizontal" Margin="32,6,0,0" VerticalAlignment="Center">
+                    <TextBlock VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Brush.TextTertiary}">
+                        <Run Text="{Binding SiteTitle, Mode=OneWay}"/><Run Text="   /   " Foreground="{StaticResource Brush.BorderStrong}"/><Run Text="{Binding PageTitle, Mode=OneWay}" Foreground="{StaticResource Brush.TextSecondary}"/>
+                    </TextBlock>
+                    <!-- Sample data must never pass for a real tenant -->
+                    <Border Margin="16,0,0,0" Height="26" Padding="10,0,4,0" CornerRadius="13" VerticalAlignment="Center"
+                            Background="{StaticResource Brush.WarnSoft}" BorderBrush="{StaticResource Brush.WarnBorder}" BorderThickness="1"
+                            Visibility="{Binding IsSampleData, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Sample data, not a real tenant" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource Brush.WarnText}" VerticalAlignment="Center"/>
+                            <Button Style="{StaticResource Btn.Ghost}" Height="20" Padding="8,0" Margin="6,0,0,0" FontSize="12"
+                                    Foreground="{StaticResource Brush.AccentText}" Content="Connect to Microsoft 365"
+                                    WindowChrome.IsHitTestVisibleInChrome="True"
+                                    Command="{Binding Settings.OpenSetupCommand}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
                     <Button Style="{StaticResource Btn.Caption}" Click="Minimize_Click" Content="&#xE921;"/>
                     <Button Style="{StaticResource Btn.Caption}" Click="Maximize_Click">
@@ -635,10 +649,10 @@
                                     </Style>
                                 </TextBlock.Style>
                             </TextBlock>
-                            <Button Style="{StaticResource Btn}" Margin="0,0,8,0" Content="Restart now"
-                                    Command="{Binding RestartCommand}"
-                                    ToolTip="Close and reopen Recyclr with the saved connection settings"
-                                    Visibility="{Binding NeedsRestart, Converter={StaticResource BoolToVis}}"/>
+                            <Button Style="{StaticResource Btn}" Margin="0,0,8,0" Content="Reconnect"
+                                    Command="{Binding ReconnectCommand}"
+                                    ToolTip="Sign in again with the saved connection settings"
+                                    Visibility="{Binding NeedsReconnect, Converter={StaticResource BoolToVis}}"/>
                             <Button Style="{StaticResource Btn.Primary}" Content="Save" Command="{Binding SaveCommand}"/>
                         </StackPanel>
                     </Grid>
@@ -1052,6 +1066,204 @@
                         </Button>
                     </StackPanel>
                 </Border>
+            </Grid>
+
+            <!-- ======================================================= First-run setup -->
+            <!-- Covers the whole window when no connection is configured -->
+            <Grid Grid.ColumnSpan="2" Panel.ZIndex="20" Background="{StaticResource Brush.Canvas}"
+                  Visibility="{Binding IsSetup, Converter={StaticResource BoolToVis}}">
+                <Grid.Resources>
+                    <Style x:Key="Step.Number" TargetType="Border">
+                        <Setter Property="Width" Value="26"/>
+                        <Setter Property="Height" Value="26"/>
+                        <Setter Property="CornerRadius" Value="13"/>
+                        <Setter Property="VerticalAlignment" Value="Top"/>
+                        <Setter Property="Background" Value="{StaticResource Brush.AccentSoft}"/>
+                    </Style>
+                    <Style x:Key="Step.Title" TargetType="TextBlock">
+                        <Setter Property="FontSize" Value="14"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                        <Setter Property="Margin" Value="0,3,0,0"/>
+                    </Style>
+                    <Style x:Key="Step.Text" TargetType="TextBlock">
+                        <Setter Property="Margin" Value="0,4,0,0"/>
+                        <Setter Property="TextWrapping" Value="Wrap"/>
+                        <Setter Property="Foreground" Value="{StaticResource Brush.TextSecondary}"/>
+                    </Style>
+                    <Style x:Key="Setup.Error" TargetType="TextBlock">
+                        <Setter Property="Margin" Value="0,4,0,0"/>
+                        <Setter Property="FontSize" Value="12"/>
+                        <Setter Property="TextWrapping" Value="Wrap"/>
+                        <Setter Property="Foreground" Value="{StaticResource Brush.Warn}"/>
+                        <Style.Triggers>
+                            <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                            <Trigger Property="Text" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                        </Style.Triggers>
+                    </Style>
+                    <!-- A value to copy into Entra: monospace, with a Copy button -->
+                    <DataTemplate x:Key="CopyRow">
+                        <Border Margin="0,6,0,0" Padding="12,0,4,0" Height="34" CornerRadius="8"
+                                Background="{StaticResource Brush.SurfaceSunken}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding}" FontFamily="Cascadia Mono, Consolas" FontSize="12.5"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                <Button Grid.Column="1" Style="{StaticResource Btn.Ghost}" Height="26" Padding="10,0" Content="Copy"
+                                        Command="{Binding DataContext.Settings.CopyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding}"/>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </Grid.Resources>
+
+                <!-- Window controls: the setup screen covers the main ones -->
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Panel.ZIndex="1">
+                    <Button Style="{StaticResource Btn.Caption}" Click="Minimize_Click" Content="&#xE921;"/>
+                    <Button Style="{StaticResource Btn.Caption}" Click="Maximize_Click" Content="&#xE922;"/>
+                    <Button Style="{StaticResource Btn.CaptionClose}" Click="Close_Click" Content="&#xE8BB;"/>
+                </StackPanel>
+
+                <ScrollViewer Margin="0,40,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Width="720" Margin="0,24,0,40" HorizontalAlignment="Center" DataContext="{Binding Settings}">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="28" Height="28" CornerRadius="7" Background="{StaticResource Brush.Accent}">
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE7A7;" FontSize="13" Foreground="White"
+                                           HorizontalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Recyclr" Margin="10,0,0,0" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock Margin="0,22,0,0" Text="Connect Recyclr to Microsoft 365"
+                                   FontFamily="{StaticResource Font.Display}" FontSize="28" FontWeight="SemiBold"/>
+                        <TextBlock Margin="0,8,0,0" FontSize="14" TextWrapping="Wrap" Foreground="{StaticResource Brush.TextSecondary}"
+                                   Text="Recyclr signs in as you through an app registration in your organization's Entra ID. An admin sets it up once, in about 10 minutes; everyone else just signs in."/>
+
+                        <Border Margin="0,24,0,0" Padding="24,22" CornerRadius="12" BorderThickness="1"
+                                Background="{StaticResource Brush.Surface}" BorderBrush="{StaticResource Brush.Border}">
+                            <StackPanel>
+                                <!-- 1 -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource Step.Number}">
+                                        <TextBlock Text="1" FontWeight="SemiBold" Foreground="{StaticResource Brush.AccentText}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="14,0,16,0">
+                                        <TextBlock Style="{StaticResource Step.Title}" Text="Register an app"/>
+                                        <TextBlock Style="{StaticResource Step.Text}"
+                                                   Text="In the Entra admin center, open App registrations → New registration. Name it Recyclr. Single tenant is right for one organization."/>
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Style="{StaticResource Btn}" VerticalAlignment="Top"
+                                            Content="Open Entra admin center"
+                                            Command="{Binding OpenUrlCommand}"
+                                            CommandParameter="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"/>
+                                </Grid>
+
+                                <!-- 2 -->
+                                <Grid Margin="0,22,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource Step.Number}">
+                                        <TextBlock Text="2" FontWeight="SemiBold" Foreground="{StaticResource Brush.AccentText}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="14,0,0,0">
+                                        <TextBlock Style="{StaticResource Step.Title}" Text="Add the redirect URIs"/>
+                                        <TextBlock Style="{StaticResource Step.Text}"
+                                                   Text="Under Authentication → Add a platform → Mobile and desktop applications, add both. The first fills in once you enter the client ID below."/>
+                                        <ContentControl Content="{Binding BrokerRedirectUri}" ContentTemplate="{StaticResource CopyRow}" Focusable="False"/>
+                                        <ContentControl Content="http://localhost" ContentTemplate="{StaticResource CopyRow}" Focusable="False"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- 3 -->
+                                <Grid Margin="0,22,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource Step.Number}">
+                                        <TextBlock Text="3" FontWeight="SemiBold" Foreground="{StaticResource Brush.AccentText}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="14,0,0,0">
+                                        <TextBlock Style="{StaticResource Step.Title}" Text="Add permissions and grant consent"/>
+                                        <TextBlock Style="{StaticResource Step.Text}">
+                                            Under API permissions, add these as <Run FontWeight="SemiBold">Delegated</Run>, then click
+                                            <Run FontWeight="SemiBold">Grant admin consent</Run>:
+                                        </TextBlock>
+                                        <TextBlock Style="{StaticResource Step.Text}" Margin="0,8,0,0">
+                                            <Run Text="Microsoft Graph   " FontWeight="SemiBold" Foreground="{StaticResource Brush.Text}"/><Run Text="User.Read, Sites.Read.All" FontFamily="Cascadia Mono, Consolas" FontSize="12.5"/>
+                                            <LineBreak/>
+                                            <Run Text="SharePoint            " FontWeight="SemiBold" Foreground="{StaticResource Brush.Text}"/><Run Text="AllSites.Write" FontFamily="Cascadia Mono, Consolas" FontSize="12.5"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- 4 -->
+                                <Grid Margin="0,22,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource Step.Number}">
+                                        <TextBlock Text="4" FontWeight="SemiBold" Foreground="{StaticResource Brush.AccentText}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="14,0,0,0">
+                                        <TextBlock Style="{StaticResource Step.Title}" Text="Enter the app's details"/>
+                                        <TextBlock Style="{StaticResource Step.Text}" Text="Both are on the app registration's Overview page."/>
+                                        <Grid Margin="0,10,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="16"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="Application (client) ID" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"
+                                                           Foreground="{StaticResource Brush.TextSecondary}"/>
+                                                <TextBox Style="{StaticResource Input}" Tag="00000000-0000-0000-0000-000000000000"
+                                                         Text="{Binding ClientId, UpdateSourceTrigger=PropertyChanged}"/>
+                                                <TextBlock Style="{StaticResource Setup.Error}" Text="{Binding ClientIdError}"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="Directory (tenant) ID" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"
+                                                           Foreground="{StaticResource Brush.TextSecondary}"/>
+                                                <TextBox Style="{StaticResource Input}" Tag="{Binding TenantPlaceholder}"
+                                                         Text="{Binding Tenant, UpdateSourceTrigger=PropertyChanged}"/>
+                                                <TextBlock Style="{StaticResource Setup.Error}" Text="{Binding TenantError}"/>
+                                                <TextBlock Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource Brush.TextTertiary}"
+                                                           Text="Needed for a single-tenant registration. Leave blank only if it's multitenant."/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Margin="0,12,0,0" FontSize="12.5" TextWrapping="Wrap" Foreground="{StaticResource Brush.Warn}"
+                                   Text="{Binding Message}"
+                                   Visibility="{Binding MessageIsError, Converter={StaticResource BoolToVis}}"/>
+
+                        <Grid Margin="0,20,0,0">
+                            <Button Style="{StaticResource Btn.Ghost}" HorizontalAlignment="Left" Content="Explore with sample data"
+                                    ToolTip="Try Recyclr on made-up data. Nothing connects to Microsoft 365."
+                                    Command="{Binding UseSampleDataCommand}"/>
+                            <Button Style="{StaticResource Btn.Primary}" HorizontalAlignment="Right" Padding="22,0"
+                                    Content="Connect and sign in" Command="{Binding ConnectCommand}"/>
+                        </Grid>
+                        <TextBlock Margin="0,14,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource Brush.TextTertiary}"
+                                   Text="You can change these later in Settings. Saved on this computer for your Windows account."/>
+                    </StackPanel>
+                </ScrollViewer>
             </Grid>
 
             <!-- ======================================================= Restore toast -->
