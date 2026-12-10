@@ -467,6 +467,52 @@ public sealed class MainViewModelRestoreTests : IDisposable
     });
 
     [Fact]
+    public void Followed_sites_are_fetched_once_and_reopening_the_picker_is_instant() => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(1));
+        var vm = new MainViewModel(service, WithRecent(SiteUrl), new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+        await Ui.WaitUntil(() => !vm.IsSearchingSites, "followed sites");
+        await vm.OpenSiteAsync(new SiteInfo(SiteUrl, "Test"));
+
+        vm.OpenSitePickerCommand.Execute(null);
+
+        Assert.False(vm.IsSearchingSites);  // straight from the cache: no "Searching…"
+        Assert.Equal(["HR"], vm.SiteResults.Select(r => r.Title));
+        Assert.Equal(1, service.SiteSearches);
+    });
+
+    [Fact]
+    public void With_nothing_followed_the_followed_section_is_hidden() => Ui.Run(async () =>
+    {
+        var vm = new MainViewModel(new FakeService(TestData.Items(1)) { FollowsNothing = true }, WithRecent(SiteUrl),
+                                   new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+        await Ui.WaitUntil(() => !vm.IsSearchingSites, "followed sites");
+
+        Assert.False(vm.HasSiteResults);
+        Assert.False(vm.HasSiteSearchMessage);
+        Assert.False(vm.ShowSiteChooserEmpty); // there's a recent site to show
+    });
+
+    [Fact]
+    public void A_first_run_explains_how_to_find_a_site() => Ui.Run(async () =>
+    {
+        var vm = new MainViewModel(new FakeService(TestData.Items(1)) { FollowsNothing = true }, new AppState(),
+                                   new RestoreHistory(_historyRoot));
+        vm.Start();
+        await vm.Initialization;
+        await Ui.WaitUntil(() => !vm.IsSearchingSites, "followed sites");
+
+        Assert.True(vm.ShowSiteChooserEmpty);
+        vm.SiteQuery = "fin";
+        Assert.False(vm.ShowSiteChooserEmpty);
+        Assert.True(vm.HasSiteResults); // the section shows, for results or "no match"
+    });
+
+    [Fact]
     public void Reopen_last_site_skips_the_chooser() => Ui.Run(async () =>
     {
         var state = WithRecent(SiteUrl);
@@ -546,10 +592,17 @@ internal sealed class FakeService(List<RecycleItem> bin) : IRecycleBinService
 
     public Task SignOutAsync() => Task.CompletedTask;
 
-    /// <summary>Two followed sites: the test site and one other.</summary>
-    public Task<IReadOnlyList<SiteInfo>> FindSitesAsync(string query, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<SiteInfo>>(
-            [new("https://contoso.sharepoint.com/sites/test", "Test"), new("https://contoso.sharepoint.com/sites/hr", "HR")]);
+    public bool FollowsNothing { get; init; }
+    public int SiteSearches { get; private set; }
+
+    /// <summary>Two followed sites (the test site and one other), unless <see cref="FollowsNothing"/>.</summary>
+    public Task<IReadOnlyList<SiteInfo>> FindSitesAsync(string query, CancellationToken ct)
+    {
+        SiteSearches++;
+        return Task.FromResult<IReadOnlyList<SiteInfo>>(FollowsNothing
+            ? []
+            : [new("https://contoso.sharepoint.com/sites/test", "Test"), new("https://contoso.sharepoint.com/sites/hr", "HR")]);
+    }
 
     public Task<SiteInfo> ResolveSiteAsync(string url, CancellationToken ct) => Task.FromResult(new SiteInfo(url, "Test"));
 

@@ -35,6 +35,13 @@ internal static class DebugSnapshot
             await Task.Delay(500);
             Save(window, Path.Combine(dir, "1-idle.png"));
 
+            // The sidebar site switcher: recent sites, then followed ones, with no "Searching…" flash.
+            vm.OpenSitePickerCommand.Execute(null);
+            await Task.Delay(400);
+            var sitePopup = (System.Windows.Controls.Primitives.Popup)window.FindName("SitePopup");
+            SaveElement((FrameworkElement)sitePopup.Child, Path.Combine(dir, "1a-site-switcher.png"));
+            vm.IsSitePickerOpen = false;
+
             vm.PickExportPath = _ => Path.Combine(dir, "export.csv");
             vm.ExportCommand.Execute(null);
             await Task.Delay(700);

@@ -25,6 +25,8 @@ public sealed class RecentSiteRow(RecentSite recent)
     public SiteInfo Site => new(Recent.Url, Recent.Title);
     public string Title => Recent.Title;
     public string Url => Recent.Url;
+    /// <summary>The URL without "https://", which every site shares.</summary>
+    public string ShortUrl => Recent.Url.Replace("https://", "", StringComparison.OrdinalIgnoreCase);
     public string Initial => Site.Initial;
 
     /// <summary>"11,993 items · Today, 1:25 PM": how big the bin was, so a slow one is no surprise.</summary>
@@ -121,7 +123,13 @@ public sealed class MainViewModel : ObservableObject
         OpenSitePickerCommand = new RelayCommand(OpenSitePicker, () => IsSignedIn && !IsRestoring);
         PickSiteCommand = new RelayCommand<SiteInfo>(s => _ = PickSiteAsync(s));
         OpenRecentSiteCommand = new RelayCommand<RecentSiteRow>(r => _ = PickSiteAsync(r.Site), _ => !IsRestoring);
-        ForgetRecentSiteCommand = new RelayCommand<RecentSiteRow>(r => { _state.Forget(r.Url); _state.Save(); RebuildRecentSites(); });
+        ForgetRecentSiteCommand = new RelayCommand<RecentSiteRow>(r =>
+        {
+            _state.Forget(r.Url);
+            _state.Save();
+            RebuildRecentSites();
+            if (_siteQuery.Trim().Length == 0 && _followedSites is { } followed) ShowSiteResults(WithoutRecent(followed));
+        });
         SubmitSiteQueryCommand = new RelayCommand(() => { if (SiteResults.FirstOrDefault() is { } s) _ = PickSiteAsync(s); });
     }
 
@@ -372,6 +380,7 @@ public sealed class MainViewModel : ObservableObject
         foreach (var r in _state.RecentSites) RecentSites.Add(new RecentSiteRow(r));
         OnPropertyChanged(nameof(HasRecentSites));
         OnPropertyChanged(nameof(ShowRecentSitesInList));
+        OnPropertyChanged(nameof(ShowSiteChooserEmpty));
     }
 
     public bool ReopenLastSite
@@ -438,6 +447,8 @@ public sealed class MainViewModel : ObservableObject
             if (!Set(ref _siteQuery, value)) return;
             OnPropertyChanged(nameof(ShowRecentSitesInList));
             OnPropertyChanged(nameof(SiteListHeading));
+            OnPropertyChanged(nameof(HasSiteResults));
+            OnPropertyChanged(nameof(ShowSiteChooserEmpty));
             _siteSearchTimer.Stop();
             _siteSearchTimer.Start();
         }
@@ -446,7 +457,16 @@ public sealed class MainViewModel : ObservableObject
     public ObservableCollection<SiteInfo> SiteResults { get; } = [];
 
     private bool _isSearchingSites;
-    public bool IsSearchingSites { get => _isSearchingSites; private set => Set(ref _isSearchingSites, value); }
+    public bool IsSearchingSites
+    {
+        get => _isSearchingSites;
+        private set
+        {
+            if (!Set(ref _isSearchingSites, value)) return;
+            OnPropertyChanged(nameof(ShowSearchingText));
+            OnPropertyChanged(nameof(ShowSiteChooserEmpty));
+        }
+    }
 
     private string? _siteSearchMessage;
     public string? SiteSearchMessage
@@ -465,46 +485,82 @@ public sealed class MainViewModel : ObservableObject
         _ = SearchSitesAsync();
     }
 
+    // Followed sites, fetched once per session: reopening the picker shows them at once.
+    private IReadOnlyList<SiteInfo>? _followedSites;
+
     private async Task SearchSitesAsync()
     {
         _siteSearchCts?.Cancel();
         var cts = _siteSearchCts = new CancellationTokenSource();
         var query = _siteQuery.Trim();
-
-        SiteResults.Clear();
         SiteSearchMessage = null;
 
         // A pasted URL goes straight to that site.
         if (query.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
-            SiteResults.Add(new SiteInfo(query.TrimEnd('/'), $"Open {query}", IsUnresolved: true));
+            IsSearchingSites = false;
+            ShowSiteResults([new SiteInfo(query.TrimEnd('/'), $"Open {query}", IsUnresolved: true)]);
             return;
         }
 
+        if (query.Length == 0 && _followedSites is { } cached)
+        {
+            IsSearchingSites = false;
+            ShowSiteResults(WithoutRecent(cached));
+            return;
+        }
+
+        // The old results stay (dimmed) until the new ones arrive, so the list doesn't flash empty.
         IsSearchingSites = true;
         try
         {
             var sites = await _service.FindSitesAsync(query, cts.Token);
             if (cts.IsCancellationRequested) return;
-            // With no search, recent sites are listed on their own above; don't repeat them.
             if (query.Length == 0)
-                sites = [.. sites.Where(s => !_state.RecentSites.Any(r => string.Equals(r.Url, s.Url, StringComparison.OrdinalIgnoreCase)))];
-            foreach (var s in sites) SiteResults.Add(s);
-            if (sites.Count == 0 && !(query.Length == 0 && HasRecentSites))
-                SiteSearchMessage = query.Length == 0
-                    ? "You aren't following any sites. Search by name, or paste a site URL."
-                    : "No sites match. Try another name, or paste the site URL.";
+            {
+                _followedSites = sites;
+                sites = WithoutRecent(sites);
+            }
+            ShowSiteResults(sites);
+            if (sites.Count == 0 && query.Length > 0)
+                SiteSearchMessage = "No sites match. Try another part of the name, or paste the site's URL.";
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            if (!cts.IsCancellationRequested) SiteSearchMessage = ex.Message;
+            if (cts.IsCancellationRequested) return;
+            ShowSiteResults([]);
+            // Not following anything is normal; failing to list followed sites isn't worth an error.
+            if (query.Length > 0) SiteSearchMessage = ex.Message;
+            else Log.Warn($"Couldn't list followed sites: {Log.Describe(ex)}");
         }
         finally
         {
             if (_siteSearchCts == cts) IsSearchingSites = false;
         }
     }
+
+    /// <summary>Recent sites have their own list; don't repeat them among the followed ones.</summary>
+    private IReadOnlyList<SiteInfo> WithoutRecent(IReadOnlyList<SiteInfo> sites) =>
+        [.. sites.Where(s => !_state.RecentSites.Any(r => string.Equals(r.Url, s.Url, StringComparison.OrdinalIgnoreCase)))];
+
+    private void ShowSiteResults(IReadOnlyList<SiteInfo> sites)
+    {
+        SiteResults.Clear();
+        foreach (var s in sites) SiteResults.Add(s);
+        OnPropertyChanged(nameof(HasSiteResults));
+        OnPropertyChanged(nameof(ShowSearchingText));
+        OnPropertyChanged(nameof(ShowSiteChooserEmpty));
+    }
+
+    /// <summary>The second list has something to show: followed sites, results, or a "no match".</summary>
+    public bool HasSiteResults => SiteResults.Count > 0 || _siteQuery.Trim().Length > 0;
+
+    /// <summary>"Searching…" only when there is nothing else to look at yet.</summary>
+    public bool ShowSearchingText => IsSearchingSites && SiteResults.Count == 0 && _siteQuery.Trim().Length > 0;
+
+    /// <summary>A first run: no recent sites, nothing followed, no search typed.</summary>
+    public bool ShowSiteChooserEmpty => !IsSearchingSites && SiteResults.Count == 0 && !HasRecentSites && _siteQuery.Trim().Length == 0;
 
     private async Task PickSiteAsync(SiteInfo site)
     {
