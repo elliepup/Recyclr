@@ -472,6 +472,9 @@
                                     Content="&#xE7E8;" ToolTip="Sign out" Command="{Binding SignOutCommand}"
                                     Visibility="{Binding IsSignedIn, Converter={StaticResource BoolToVis}}"/>
                         </Grid>
+                        <!-- Signed out: on every page, not just the bin page's status panel -->
+                        <Button Style="{StaticResource Btn}" Margin="4,12,4,0" Content="Sign in" Command="{Binding SignInCommand}"
+                                Visibility="{Binding CanSignIn, Converter={StaticResource BoolToVis}}"/>
                     </StackPanel>
 
                     <Border/>
