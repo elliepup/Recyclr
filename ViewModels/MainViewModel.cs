@@ -119,6 +119,7 @@ public sealed class MainViewModel : ObservableObject
         ExportCommand = new RelayCommand(() => _ = ExportAsync(), () => Phase == Phase.Ready && FilteredCount > 0 && !IsRestoring);
         RefreshCommand = new RelayCommand(() => _ = LoadAsync(), () => CurrentSite is not null && !IsRestoring && Phase != Phase.Loading);
         StatusActionCommand = new RelayCommand(StatusAction);
+        SignInCommand = new RelayCommand(SignIn, () => CanSignIn);
         SignOutCommand = new RelayCommand(() => _ = SignOutAsync(), () => IsSignedIn && !IsRestoring);
         OpenSitePickerCommand = new RelayCommand(OpenSitePicker, () => IsSignedIn && !IsRestoring);
         PickSiteCommand = new RelayCommand<SiteInfo>(s => _ = PickSiteAsync(s));
@@ -170,6 +171,7 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand SubmitPersonQueryCommand { get; }
     public RelayCommand RefreshCommand { get; }
     public RelayCommand StatusActionCommand { get; }
+    public RelayCommand SignInCommand { get; }
     public RelayCommand SignOutCommand { get; }
     public RelayCommand OpenSitePickerCommand { get; }
     public RelayCommand<RecentSiteRow> OpenRecentSiteCommand { get; }
@@ -187,6 +189,7 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!Set(ref _phase, value)) return;
             OnPropertyChanged(nameof(ShowStatus));
+            OnPropertyChanged(nameof(CanSignIn));
             OnPropertyChanged(nameof(IsSiteChooserVisible));
             OnPropertyChanged(nameof(PageTitle));
             OnPropertyChanged(nameof(IsLoading));
@@ -280,6 +283,7 @@ public sealed class MainViewModel : ObservableObject
         {
             if (!Set(ref _account, value)) return;
             OnPropertyChanged(nameof(IsSignedIn));
+            OnPropertyChanged(nameof(CanSignIn));
             OnPropertyChanged(nameof(IsSiteChooserVisible));
             OnPropertyChanged(nameof(AccountName));
             OnPropertyChanged(nameof(AccountInitials));
@@ -288,6 +292,8 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public bool IsSignedIn => _account is not null;
+    /// <summary>Signed out and no sign-in under way: the sidebar offers "Sign in" on every page.</summary>
+    public bool CanSignIn => !IsSignedIn && Phase != Phase.Starting;
     public string AccountName => _account?.Name ?? "Not signed in";
     public string AccountInitials => _account is null ? "?" : People.Initials(_account.Name);
 
@@ -325,6 +331,13 @@ public sealed class MainViewModel : ObservableObject
         }
         if (Account is null) { ShowSignedOut(); return; }
         await AfterSignInAsync();
+    }
+
+    /// <summary>Sign in from the sidebar. Progress, errors and the site chooser are on the bin page, so go there.</summary>
+    private void SignIn()
+    {
+        IsBinPage = true;
+        _ = SignInAsync();
     }
 
     private async Task SignInAsync()

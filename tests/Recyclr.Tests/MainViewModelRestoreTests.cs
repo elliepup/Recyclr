@@ -243,6 +243,30 @@ public sealed class MainViewModelRestoreTests : IDisposable
         Assert.Equal("Try again", vm.StatusActionText);
     });
 
+    [Theory]
+    [InlineData(nameof(MainViewModel.IsBinPage))]
+    [InlineData(nameof(MainViewModel.IsEventsPage))]
+    [InlineData(nameof(MainViewModel.IsHistoryPage))]
+    [InlineData(nameof(MainViewModel.IsSettingsPage))]
+    public void After_signing_out_you_can_sign_back_in_from_any_page(string page) => Ui.Run(async () =>
+    {
+        var service = new FakeService(TestData.Items(1));
+        var (vm, _) = await OpenAsync(service);
+        Assert.False(vm.CanSignIn);
+        typeof(MainViewModel).GetProperty(page)!.SetValue(vm, true);
+
+        vm.SignOutCommand.Execute(null);
+        await Ui.WaitUntil(() => vm.Phase == Phase.SignedOut, "sign-out");
+        Assert.True(vm.CanSignIn);
+        Assert.True(vm.SignInCommand.CanExecute(null));
+
+        vm.SignInCommand.Execute(null);
+        await Ui.WaitUntil(() => vm.Phase == Phase.Ready, "sign-in and load");
+        Assert.True(vm.IsSignedIn);
+        Assert.False(vm.CanSignIn);
+        Assert.True(vm.IsBinPage);
+    });
+
     [Fact]
     public void Other_sign_in_errors_offer_a_retry() => Ui.Run(async () =>
     {
